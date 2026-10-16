@@ -124,6 +124,13 @@ Pass these to `cmake`:
    SPI. At a 62MHz clock the pixels alone take about 17ms per frame, so the
    display is not the limit at 1x; at `PICODOOM_LCD_SCALE=15` it costs about
    2.25x that and is the limit. Compare the two.
+6. **Joystick or buttons behave backwards.** The joystick centre is assumed to
+   be 2048 with a dead zone of 384, "up" is assumed to lower the ADC reading,
+   and the buttons are assumed to pull their pins low. All three are easy to
+   flip in `ep0172_controls_poll()` in `src/pico/i_input.c`.
+7. **Touch does nothing.** The GT911 is reset to address `0x5D` by holding INT
+   low through the reset release; if it does not answer, the button chord still
+   opens the menu.
 
 ## How it works
 
