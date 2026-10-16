@@ -1126,14 +1126,17 @@ void __scratch_x("scanlines") fill_scanlines() {
 // scanvideo's per-scanline interrupt.
 // ---------------------------------------------------------------------------
 
-static uint16_t __aligned(4) lcd_render_line[SCREENWIDTH];
-static uint16_t __aligned(4) lcd_out_line[2][LCD_OUT_W];
 static int lcd_dma_chan = -1; // cached so the interrupt handler never calls into flash
+#if LCD_SCALE == 15
+static uint16_t __aligned(4) lcd_render_line[SCREENWIDTH];
+#endif
+static uint16_t __aligned(4) lcd_out_line[2][LCD_OUT_W];
 #if SUPPORT_TEXT
 static uint16_t __aligned(4) lcd_text_line[TXT_SCREEN_W * 8]; // text mode renders 640 pixels wide
 #endif
 
 static uint16_t lcd_next_line;   // next output line to push this frame
+static int lcd_last_src = -1;    // source line last rendered (see LCD_SRC_LINE)
 static bool lcd_frame_running;
 static uint32_t lcd_frame_count; // drives text mode blink
 
@@ -1169,33 +1172,42 @@ static inline void __not_in_flash_func(lcd_expand_3_2)(const uint16_t *src, uint
 
 static void __not_in_flash_func(lcd_push_line)(int y) {
     if (lcd_dma_chan < 0) return;
+    int src = LCD_SRC_LINE(y);
     uint16_t *out = lcd_out_line[y & 1];
+    // With LCD_SCALE 1.5 several output lines share a source line. The scanline
+    // renderers are stateful (draw_scanline_overlays walks and advances the
+    // patch lists), so each source line must be drawn exactly once per frame.
+    if (src != lcd_last_src) {
+        lcd_last_src = src;
 #if USE_INTERP
-    // like the VGA scanline IRQ, save/restore the interpolator state if the
-    // renderer currently owns it (see pd_render's interp_in_use)
-    need_save = interp_in_use;
-    interp_updated = 0;
+        // like the VGA scanline IRQ, save/restore the interpolator state if the
+        // renderer currently owns it (see pd_render's interp_in_use)
+        need_save = interp_in_use;
+        interp_updated = 0;
 #endif
-    lcd_draw_line(lcd_render_line, LCD_SRC_LINE(y));
+#if LCD_SCALE == 15
+        lcd_draw_line(lcd_render_line, src);
+#else
+        lcd_draw_line(out, src);
+#endif
+#if USE_INTERP
+        if (interp_updated && need_save) {
+            interp_restore_static(interp0, &interp0_save);
+            interp_restore_static(interp1, &interp1_save);
+        }
+#endif
+    }
 #if LCD_SCALE == 15
     lcd_expand_3_2(lcd_render_line, out);
-#else
-    memcpy(out, lcd_render_line, sizeof(lcd_render_line));
 #endif
     lcd_dma_pixels(out, LCD_OUT_W);
-#if USE_INTERP
-    if (interp_updated && need_save) {
-        interp_restore_static(interp0, &interp0_save);
-        interp_restore_static(interp1, &interp1_save);
-    }
-#endif
 }
 
 static void __not_in_flash_func(lcd_start_frame)(void) {
     new_frame_stuff();
     lcd_frame_count++;
-    lcd_stream_begin(LCD_OUT_X, LCD_OUT_Y, LCD_OUT_W, LCD_OUT_H);
     lcd_next_line = 0;
+    lcd_last_src = -1;
     lcd_frame_running = true;
     lcd_push_line(lcd_next_line++);
 }
@@ -1233,14 +1245,16 @@ static void __not_in_flash_func(free_buffer_callback)() {
 static void core1() {
 #if PICODOOM_LCD
 #if PICO_ON_DEVICE
-    irq_set_exclusive_handler(DMA_IRQ_0, lcd_line_irq);
-    // run the video interrupt below the renderer's own interrupts
-    irq_set_priority(DMA_IRQ_0, 0xc0);
-    irq_set_enabled(DMA_IRQ_0, true);
-    dma_channel_set_irq0_enabled(lcd_dma_chan, true);
+    if (lcd_dma_chan >= 0) {
+        irq_set_exclusive_handler(DMA_IRQ_0, lcd_line_irq);
+        // run the video interrupt below the renderer's own interrupts
+        irq_set_priority(DMA_IRQ_0, 0xc0);
+        irq_set_enabled(DMA_IRQ_0, true);
+        dma_channel_set_irq0_enabled(lcd_dma_chan, true);
+    }
 #endif
     sem_release(&core1_launch);
-    lcd_start_frame();
+    if (lcd_dma_chan >= 0) lcd_start_frame();
     while (true) {
         pd_core1_loop();
 #if PICO_ON_DEVICE
@@ -1303,6 +1317,8 @@ void I_InitGraphics(void)
         sleep_ms(2000);
 #endif
         lcd_fill_screen(0x0000);
+        // from here on the panel is fed a continuous stream of frames
+        lcd_stream_begin(LCD_OUT_X, LCD_OUT_Y, LCD_OUT_W, LCD_OUT_H);
     }
 #endif
     multicore_launch_core1(core1);

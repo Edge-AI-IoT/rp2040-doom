@@ -517,20 +517,27 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
 //   joystick   ADC0 / ADC1  (GP26 / GP27) -> movement, turning
 //   BTN1       GP15                       -> fire
 //   BTN2       GP14                       -> use / open door
-//   touch      GT911 on I2C0 GP8 (SDA) / GP9 (SCL)
+//   touch      GT911 on I2C0 GP8 (SDA) / GP9 (SCL), reset GP10, INT GP11
 //
-// The axes and buttons are translated into the same key events that the UART
-// and USB keyboard paths produce, so the rest of the engine is unchanged.
+// The axes, buttons and touch points are translated into the same key events
+// that the UART and USB keyboard paths produce, so the rest of the engine is
+// unchanged. There is no menu key on the board, so Escape is generated from a
+// two-finger tap and, as a fallback, from pressing both buttons at once.
 // ---------------------------------------------------------------------------
 
 #define EP0172_BTN1_PIN 15
 #define EP0172_BTN2_PIN 14
 #define EP0172_TOUCH_SDA 8
 #define EP0172_TOUCH_SCL 9
+#define EP0172_TOUCH_RST 10
+#define EP0172_TOUCH_INT 11
+#define EP0172_TOUCH_ADDR 0x5D
 #define EP0172_JOY_ADC_X 0
 #define EP0172_JOY_ADC_Y 1
 // ~9% of the 0..4095 range either side of centre
 #define EP0172_JOY_DEADZONE 384
+
+#define GT911_REG_STATUS 0x814E
 
 // SDL scancodes that are not in the shared enum above
 enum {
@@ -570,9 +577,7 @@ static const struct {
 static uint8_t ep0172_prev_keys;
 static bool ep0172_buttons_inited;
 static bool ep0172_touch_present;
-static uint8_t ep0172_touch_addr;
-static uint8_t ep0172_touch_poll;
-static bool ep0172_touch_down;
+static uint8_t ep0172_touch_keys;
 
 static void ep0172_controls_init(void) {
     if (ep0172_buttons_inited) return;
@@ -593,57 +598,60 @@ static void ep0172_controls_init(void) {
     ep0172_buttons_inited = true;
 }
 
-static bool ep0172_i2c_read(uint8_t addr, uint16_t reg, uint8_t *buf, size_t len) {
-    uint8_t rb[2] = {(uint8_t) (reg >> 8), (uint8_t) (reg & 0xff)};
-    if (i2c_write_blocking(i2c0, addr, rb, 2, true) < 0) return false;
-    return i2c_read_blocking(i2c0, addr, buf, len, false) == (int) len;
+static bool ep0172_i2c_read(uint16_t reg, uint8_t *buf, size_t len) {
+    uint8_t a[2] = {(uint8_t) (reg >> 8), (uint8_t) (reg & 0xff)};
+    if (i2c_write_blocking(i2c0, EP0172_TOUCH_ADDR, a, 2, true) < 0) return false;
+    return i2c_read_blocking(i2c0, EP0172_TOUCH_ADDR, buf, len, false) == (int) len;
 }
 
 static void ep0172_touch_init(void) {
-    i2c_init(i2c0, 100 * 1000);
+    i2c_init(i2c0, 400 * 1000);
     gpio_set_function(EP0172_TOUCH_SDA, GPIO_FUNC_I2C);
     gpio_set_function(EP0172_TOUCH_SCL, GPIO_FUNC_I2C);
     gpio_pull_up(EP0172_TOUCH_SDA);
     gpio_pull_up(EP0172_TOUCH_SCL);
 
-    // the GT911 answers on 0x5d or 0x14 depending on how it was reset
-    static const uint8_t addrs[] = {0x5d, 0x14};
-    for (uint i = 0; i < count_of(addrs); i++) {
-        uint8_t id[4];
-        if (ep0172_i2c_read(addrs[i], 0x8140, id, sizeof(id))) {
-            ep0172_touch_addr = addrs[i];
-            ep0172_touch_present = true;
-            return;
-        }
-    }
+    // With INT held low through the reset release the controller comes up on
+    // address 0x5D (holding it high would give 0x14).
+    gpio_init(EP0172_TOUCH_INT);
+    gpio_set_dir(EP0172_TOUCH_INT, GPIO_OUT);
+    gpio_put(EP0172_TOUCH_INT, 0);
+    gpio_init(EP0172_TOUCH_RST);
+    gpio_set_dir(EP0172_TOUCH_RST, GPIO_OUT);
+    gpio_put(EP0172_TOUCH_RST, 0);
+    sleep_ms(10);
+    gpio_put(EP0172_TOUCH_INT, 0);
+    sleep_us(120);
+    gpio_put(EP0172_TOUCH_RST, 1); // release reset, INT level latches the address
+    sleep_ms(10);
+    gpio_put(EP0172_TOUCH_INT, 0);
+    sleep_ms(50);
+    gpio_set_dir(EP0172_TOUCH_INT, GPIO_IN); // hand INT back to the controller
+    sleep_ms(50);
+
+    uint8_t pid[4];
+    ep0172_touch_present = ep0172_i2c_read(0x8140, pid, sizeof(pid));
 }
 
-// A tap selects (Enter), a tap on the left edge of the panel goes back (Escape).
-static uint8_t ep0172_touch_keys(void) {
-    if (!ep0172_touch_present) return 0;
-    if (++ep0172_touch_poll < 2) return ep0172_touch_down ? EP0172_KEY_ENTER : 0;
-    ep0172_touch_poll = 0;
+// The GT911 sets bit 7 of the status register only when a new sample is ready,
+// so "no fresh sample" must not be read as "finger lifted". A two finger tap is
+// used for Escape.
+static uint8_t ep0172_touch_poll(void) {
+    if (!ep0172_touch_present) return ep0172_touch_keys;
 
-    static uint16_t max_x = 480;
     uint8_t status;
-    if (!ep0172_i2c_read(ep0172_touch_addr, 0x814E, &status, 1)) return 0;
+    if (!ep0172_i2c_read(GT911_REG_STATUS, &status, 1)) return ep0172_touch_keys;
+    if (!(status & 0x80)) return ep0172_touch_keys;
 
     uint8_t points = status & 0x0f;
-    if (status & 0x80) {
-        // tell the controller we have read the buffer
-        uint8_t clear[3] = {0x81, 0x4e, 0x00};
-        i2c_write_blocking(i2c0, ep0172_touch_addr, clear, 3, true);
-    }
-    if (points != 1) {
-        ep0172_touch_down = false;
-        return 0;
-    }
-    uint8_t xy[4];
-    if (!ep0172_i2c_read(ep0172_touch_addr, 0x8150, xy, sizeof(xy))) return 0;
-    uint16_t x = (uint16_t) xy[0] | ((uint16_t) xy[1] << 8);
-    // the raw coordinate range is 0..(max-1) of the panel in its native orientation
-    ep0172_touch_down = true;
-    return (x < max_x / 4) ? EP0172_KEY_ESCAPE : EP0172_KEY_ENTER;
+    // consuming the sample is what lets the controller take the next one
+    static const uint8_t clear[3] = {(uint8_t) (GT911_REG_STATUS >> 8), (uint8_t) GT911_REG_STATUS, 0};
+    i2c_write_blocking(i2c0, EP0172_TOUCH_ADDR, clear, 3, false);
+
+    if (points == 0) ep0172_touch_keys = 0;
+    else if (points == 1) ep0172_touch_keys = EP0172_KEY_ENTER;
+    else ep0172_touch_keys = EP0172_KEY_ESCAPE;
+    return ep0172_touch_keys;
 }
 
 static void ep0172_controls_poll(void) {
@@ -654,16 +662,14 @@ static void ep0172_controls_poll(void) {
     adc_select_input(EP0172_JOY_ADC_Y);
     uint16_t y = adc_read();
 
-    uint8_t keys = 0;
+    uint8_t keys = ep0172_touch_poll();
     if (y < 2048 - EP0172_JOY_DEADZONE) keys |= EP0172_KEY_UP;
     if (y > 2048 + EP0172_JOY_DEADZONE) keys |= EP0172_KEY_DOWN;
     if (x < 2048 - EP0172_JOY_DEADZONE) keys |= EP0172_KEY_LEFT;
     if (x > 2048 + EP0172_JOY_DEADZONE) keys |= EP0172_KEY_RIGHT;
     if (!gpio_get(EP0172_BTN1_PIN)) keys |= EP0172_KEY_FIRE;
     if (!gpio_get(EP0172_BTN2_PIN)) keys |= EP0172_KEY_USE;
-    keys |= ep0172_touch_keys();
-    // both buttons together also opens/closes the menu, in case the touch
-    // panel is not available
+    // both buttons together also opens/closes the menu
     if ((keys & (EP0172_KEY_FIRE | EP0172_KEY_USE)) == (EP0172_KEY_FIRE | EP0172_KEY_USE)) {
         keys |= EP0172_KEY_ESCAPE;
     }

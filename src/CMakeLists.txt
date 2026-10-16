@@ -648,8 +648,27 @@ if (PICO_SDK)
                 TINY_WAD_ADDR=0x10040000
                 PICODOOM_LCD=1
                 $<$<BOOL:${PICODOOM_LCD_SCALE}>:LCD_SCALE=${PICODOOM_LCD_SCALE}>
+                $<$<BOOL:${PICODOOM_LCD_MADCTL}>:LCD_MADCTL=${PICODOOM_LCD_MADCTL}>
+                $<$<BOOL:${PICODOOM_LCD_SPI_MHZ}>:LCD_MHZ=${PICODOOM_LCD_SPI_MHZ}>
+                $<$<BOOL:${PICODOOM_LCD_TEST_PATTERN}>:LCD_TEST_PATTERN=${PICODOOM_LCD_TEST_PATTERN}>
         )
         target_link_libraries(doom_tiny_ep0172 PRIVATE tiny_settings)
+
+        # One-shot flash image: the firmware plus the compressed shareware WAD
+        # that has to sit at TINY_WAD_ADDR. A UF2 is just a list of addressed
+        # blocks, so the two can simply be concatenated.
+        set(EP0172_WHX ${CMAKE_CURRENT_SOURCE_DIR}/../doom1.whx)
+        if (EXISTS ${EP0172_WHX} AND UNIX)
+            set(EP0172_FULL_UF2 ${CMAKE_CURRENT_BINARY_DIR}/doom_tiny_ep0172_full.uf2)
+            add_custom_command(OUTPUT ${EP0172_FULL_UF2}
+                    COMMAND $<TARGET_FILE:picotool> uf2 convert -t bin ${EP0172_WHX}
+                            ${CMAKE_CURRENT_BINARY_DIR}/doom1_whx.uf2 --offset 0x10040000
+                    COMMAND sh -c "cat ${CMAKE_CURRENT_BINARY_DIR}/doom_tiny_ep0172.uf2 ${CMAKE_CURRENT_BINARY_DIR}/doom1_whx.uf2 > ${EP0172_FULL_UF2}"
+                    DEPENDS doom_tiny_ep0172 ${EP0172_WHX}
+                    COMMENT "Building combined EP-0172 image (firmware + WAD)"
+                    VERBATIM)
+            add_custom_target(doom_tiny_ep0172_flash_uf2 ALL DEPENDS ${EP0172_FULL_UF2})
+        endif()
     endif()
 
     add_doom_tiny(_nost render_newhope)
