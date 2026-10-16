@@ -33,6 +33,11 @@
 #include "m_config.h"
 #include "hardware/uart.h"
 #include <stdlib.h>
+#if PICODOOM_LCD
+#include "hardware/adc.h"
+#include "hardware/gpio.h"
+#include "hardware/i2c.h"
+#endif
 #if USB_SUPPORT
 #include "pico/binary_info.h"
 #include "tusb.h"
@@ -505,6 +510,178 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
     }
 }
 
+#if PICODOOM_LCD
+// ---------------------------------------------------------------------------
+// 52Pi EP-0172 controls
+//
+//   joystick   ADC0 / ADC1  (GP26 / GP27) -> movement, turning
+//   BTN1       GP15                       -> fire
+//   BTN2       GP14                       -> use / open door
+//   touch      GT911 on I2C0 GP8 (SDA) / GP9 (SCL)
+//
+// The axes and buttons are translated into the same key events that the UART
+// and USB keyboard paths produce, so the rest of the engine is unchanged.
+// ---------------------------------------------------------------------------
+
+#define EP0172_BTN1_PIN 15
+#define EP0172_BTN2_PIN 14
+#define EP0172_TOUCH_SDA 8
+#define EP0172_TOUCH_SCL 9
+#define EP0172_JOY_ADC_X 0
+#define EP0172_JOY_ADC_Y 1
+// ~9% of the 0..4095 range either side of centre
+#define EP0172_JOY_DEADZONE 384
+
+// SDL scancodes that are not in the shared enum above
+enum {
+    SDL_SCANCODE_RETURN = 40,
+    SDL_SCANCODE_ESCAPE = 41,
+    SDL_SCANCODE_RIGHT = 79,
+    SDL_SCANCODE_LEFT = 80,
+    SDL_SCANCODE_DOWN = 81,
+    SDL_SCANCODE_UP = 82,
+};
+
+enum {
+    EP0172_KEY_UP = 1 << 0,
+    EP0172_KEY_DOWN = 1 << 1,
+    EP0172_KEY_LEFT = 1 << 2,
+    EP0172_KEY_RIGHT = 1 << 3,
+    EP0172_KEY_FIRE = 1 << 4,
+    EP0172_KEY_USE = 1 << 5,
+    EP0172_KEY_ENTER = 1 << 6,
+    EP0172_KEY_ESCAPE = 1 << 7,
+};
+
+static const struct {
+    uint8_t bit;
+    uint8_t scancode;
+} ep0172_keymap[] = {
+        {EP0172_KEY_UP, SDL_SCANCODE_UP},
+        {EP0172_KEY_DOWN, SDL_SCANCODE_DOWN},
+        {EP0172_KEY_LEFT, SDL_SCANCODE_LEFT},
+        {EP0172_KEY_RIGHT, SDL_SCANCODE_RIGHT},
+        {EP0172_KEY_FIRE, SDL_SCANCODE_LCTRL},
+        {EP0172_KEY_USE, SDL_SCANCODE_SPACE},
+        {EP0172_KEY_ENTER, SDL_SCANCODE_RETURN},
+        {EP0172_KEY_ESCAPE, SDL_SCANCODE_ESCAPE},
+};
+
+static uint8_t ep0172_prev_keys;
+static bool ep0172_buttons_inited;
+static bool ep0172_touch_present;
+static uint8_t ep0172_touch_addr;
+static uint8_t ep0172_touch_poll;
+static bool ep0172_touch_down;
+
+static void ep0172_controls_init(void) {
+    if (ep0172_buttons_inited) return;
+
+    adc_init();
+    adc_gpio_init(26);
+    adc_gpio_init(27);
+
+    // active-low buttons; the RP2350 pull-down erratum (E9) only affects
+    // pull-downs so use the internal pull-ups
+    gpio_init(EP0172_BTN1_PIN);
+    gpio_set_dir(EP0172_BTN1_PIN, GPIO_IN);
+    gpio_pull_up(EP0172_BTN1_PIN);
+    gpio_init(EP0172_BTN2_PIN);
+    gpio_set_dir(EP0172_BTN2_PIN, GPIO_IN);
+    gpio_pull_up(EP0172_BTN2_PIN);
+
+    ep0172_buttons_inited = true;
+}
+
+static bool ep0172_i2c_read(uint8_t addr, uint16_t reg, uint8_t *buf, size_t len) {
+    uint8_t rb[2] = {(uint8_t) (reg >> 8), (uint8_t) (reg & 0xff)};
+    if (i2c_write_blocking(i2c0, addr, rb, 2, true) < 0) return false;
+    return i2c_read_blocking(i2c0, addr, buf, len, false) == (int) len;
+}
+
+static void ep0172_touch_init(void) {
+    i2c_init(i2c0, 100 * 1000);
+    gpio_set_function(EP0172_TOUCH_SDA, GPIO_FUNC_I2C);
+    gpio_set_function(EP0172_TOUCH_SCL, GPIO_FUNC_I2C);
+    gpio_pull_up(EP0172_TOUCH_SDA);
+    gpio_pull_up(EP0172_TOUCH_SCL);
+
+    // the GT911 answers on 0x5d or 0x14 depending on how it was reset
+    static const uint8_t addrs[] = {0x5d, 0x14};
+    for (uint i = 0; i < count_of(addrs); i++) {
+        uint8_t id[4];
+        if (ep0172_i2c_read(addrs[i], 0x8140, id, sizeof(id))) {
+            ep0172_touch_addr = addrs[i];
+            ep0172_touch_present = true;
+            return;
+        }
+    }
+}
+
+// A tap selects (Enter), a tap on the left edge of the panel goes back (Escape).
+static uint8_t ep0172_touch_keys(void) {
+    if (!ep0172_touch_present) return 0;
+    if (++ep0172_touch_poll < 2) return ep0172_touch_down ? EP0172_KEY_ENTER : 0;
+    ep0172_touch_poll = 0;
+
+    static uint16_t max_x = 480;
+    uint8_t status;
+    if (!ep0172_i2c_read(ep0172_touch_addr, 0x814E, &status, 1)) return 0;
+
+    uint8_t points = status & 0x0f;
+    if (status & 0x80) {
+        // tell the controller we have read the buffer
+        uint8_t clear[3] = {0x81, 0x4e, 0x00};
+        i2c_write_blocking(i2c0, ep0172_touch_addr, clear, 3, true);
+    }
+    if (points != 1) {
+        ep0172_touch_down = false;
+        return 0;
+    }
+    uint8_t xy[4];
+    if (!ep0172_i2c_read(ep0172_touch_addr, 0x8150, xy, sizeof(xy))) return 0;
+    uint16_t x = (uint16_t) xy[0] | ((uint16_t) xy[1] << 8);
+    // the raw coordinate range is 0..(max-1) of the panel in its native orientation
+    ep0172_touch_down = true;
+    return (x < max_x / 4) ? EP0172_KEY_ESCAPE : EP0172_KEY_ENTER;
+}
+
+static void ep0172_controls_poll(void) {
+    if (!ep0172_buttons_inited) return;
+
+    adc_select_input(EP0172_JOY_ADC_X);
+    uint16_t x = adc_read();
+    adc_select_input(EP0172_JOY_ADC_Y);
+    uint16_t y = adc_read();
+
+    uint8_t keys = 0;
+    if (y < 2048 - EP0172_JOY_DEADZONE) keys |= EP0172_KEY_UP;
+    if (y > 2048 + EP0172_JOY_DEADZONE) keys |= EP0172_KEY_DOWN;
+    if (x < 2048 - EP0172_JOY_DEADZONE) keys |= EP0172_KEY_LEFT;
+    if (x > 2048 + EP0172_JOY_DEADZONE) keys |= EP0172_KEY_RIGHT;
+    if (!gpio_get(EP0172_BTN1_PIN)) keys |= EP0172_KEY_FIRE;
+    if (!gpio_get(EP0172_BTN2_PIN)) keys |= EP0172_KEY_USE;
+    keys |= ep0172_touch_keys();
+    // both buttons together also opens/closes the menu, in case the touch
+    // panel is not available
+    if ((keys & (EP0172_KEY_FIRE | EP0172_KEY_USE)) == (EP0172_KEY_FIRE | EP0172_KEY_USE)) {
+        keys |= EP0172_KEY_ESCAPE;
+    }
+
+    uint8_t changed = keys ^ ep0172_prev_keys;
+    if (!changed) return;
+    ep0172_prev_keys = keys;
+    for (uint i = 0; i < count_of(ep0172_keymap); i++) {
+        if (changed & ep0172_keymap[i].bit) {
+            if (keys & ep0172_keymap[i].bit)
+                pico_key_down(ep0172_keymap[i].scancode, 0, 0);
+            else
+                pico_key_up(ep0172_keymap[i].scancode, 0, 0);
+        }
+    }
+}
+#endif // PICODOOM_LCD
+
 #if PICO_NO_HARDWARE
 static void pico_quit(void) {
     exit(0);
@@ -516,6 +693,9 @@ void I_InputInit(void) {
     platform_key_down = pico_key_down;
     platform_key_up = pico_key_up;
     platform_quit = pico_quit;
+#elif PICODOOM_LCD
+    ep0172_controls_init();
+    ep0172_touch_init();
 #elif USB_SUPPORT
     tusb_init();
     irq_set_priority(USBCTRL_IRQ, 0xc0);
@@ -530,6 +710,9 @@ void I_GetEvent() {
 }
 
 void I_GetEventTimeout(int key_timeout) {
+#if PICODOOM_LCD
+    ep0172_controls_poll();
+#endif
 #if PICO_ON_DEVICE && !NO_USE_UART
     if (uart_is_readable(uart_default)) {
         char c = uart_getc(uart_default);

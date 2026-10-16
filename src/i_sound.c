@@ -251,6 +251,11 @@ void I_InitSound(boolean use_sfx_prefix)
     //
 
     nosound = M_CheckParm("-nosound") > 0;
+#if PICODOOM_LCD
+    // TODO: the EP-0172 has a buzzer on GP13, but sound is not wired up yet and
+    // the default I2S pins clash with the joystick, so start out silent.
+    nosound = true;
+#endif
 
     //!
     // @vanilla

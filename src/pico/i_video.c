@@ -43,18 +43,51 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
-#include "pico/scanvideo.h"
-#include "pico/scanvideo/composable_scanline.h"
 #include "pico/multicore.h"
 #include "pico/sync.h"
 #include "pico/time.h"
 #include "hardware/gpio.h"
 #include "picodoom.h"
-#include "video_doom.pio.h"
 #include "image_decoder.h"
+#if PICODOOM_LCD
+#include "lcd_st7796.h"
+#include "hardware/irq.h"
+#else
+#include "pico/scanvideo.h"
+#include "pico/scanvideo/composable_scanline.h"
+#include "video_doom.pio.h"
+#endif
 #if PICO_ON_DEVICE
 #include "hardware/dma.h"
 #include "hardware/structs/xip_ctrl.h"
+#endif
+
+#if PICODOOM_LCD
+// The EP-0172 has a 480x320 ST7796S panel driven over SPI, so the VGA scanvideo
+// path is replaced by a line-at-a-time SPI DMA push. The game still renders at
+// 320x200; LCD_SCALE selects a centred 1:1 image or a 3:2 upscale to 480x300.
+#ifndef LCD_SCALE
+#define LCD_SCALE 1
+#endif
+#ifndef LCD_TEST_PATTERN
+#define LCD_TEST_PATTERN 0
+#endif
+#if LCD_SCALE == 15
+#define LCD_OUT_W 480
+#define LCD_OUT_H 300
+#define LCD_OUT_X 0
+#define LCD_OUT_Y ((LCD_PANEL_H - LCD_OUT_H) / 2)
+#define LCD_SRC_LINE(y) (((y) * 2) / 3)
+#else
+#define LCD_OUT_W SCREENWIDTH
+#define LCD_OUT_H 200
+#define LCD_OUT_X ((LCD_PANEL_W - LCD_OUT_W) / 2)
+#define LCD_OUT_Y ((LCD_PANEL_H - LCD_OUT_H) / 2)
+#define LCD_SRC_LINE(y) (y)
+#endif
+
+// same layout as the scanvideo RGB565 pixels PICO_SCANVIDEO_PIXEL_FROM_RGB8 produced
+#define PICO_SCANVIDEO_PIXEL_FROM_RGB8(r, g, b) ((((r) & 0xf8) << 8) | (((g) & 0xfc) << 3) | ((b) >> 3))
 #endif
 
 #define YELLOW_SUBMARINE 0
@@ -141,6 +174,7 @@ static uint32_t *text_scanline_buffer_start;
 static uint8_t *text_screen_cpy;
 static uint8_t *text_font_cpy;
 
+#if !PICODOOM_LCD
 #if USE_1280x1024x60
 //static uint32_t missing_scanline_data[] = {
 //        video_doom_offset_raw_1p | (0 << 16u),
@@ -241,6 +275,7 @@ const scanvideo_mode_t vga_mode_320x200_60 =
 
 #define VGA_MODE vga_mode_320x200_60
 #endif
+#endif // !PICODOOM_LCD
 
 #if USE_INTERP
 static interp_hw_save_t interp0_save, interp1_save;
@@ -385,6 +420,7 @@ static void scanline_func_none(uint32_t *dest, int scanline) {
 }
 
 #if SUPPORT_TEXT
+#if !PICODOOM_LCD
 void check_text_buffer(scanvideo_scanline_buffer_t *buffer) {
 #if PICO_ON_DEVICE
     if (buffer->data < text_scanline_buffer_start || buffer->data >= text_scanline_buffer_start + TEXT_SCANLINE_BUFFER_TOTAL_WORDS) {
@@ -409,14 +445,14 @@ static void finish_text_buffer(scanvideo_scanline_buffer_t *buffer) {
     buffer->data[SCREENWIDTH + 2] = video_doom_offset_end_of_scanline_skip_ALIGN;
     buffer->data_used = SCREENWIDTH + 3;
 }
+#endif // !PICODOOM_LCD
 
-static void __not_in_flash_func(render_text_mode_half_scanline)(scanvideo_scanline_buffer_t *buffer, const uint8_t *text_data, int yoffset) {
-    uint16_t * p = (uint16_t *)(buffer->data + 1);
+// Renders one text scanline (2 interleaved font rows) as 640 pixels into `p`.
+static void __not_in_flash_func(render_text_mode_half_scanline)(uint16_t *p, const uint8_t *text_data, int yoffset, uint blink) {
 //    memset(buffer->data + 1, 0, 1280);
 //    uint x = scanline * 2 + yoffset;
 //    buffer->data[1 + (x/2)] = x&1 ? 0xffff0000 : 0xffff;
 #if 1
-    uint blink = scanvideo_frame_number(buffer->scanline_id) & 16;
     // not going to change so just hard code
 //    assert(normal_font.w == 8);
 //    assert(normal_font.h == 16);
@@ -514,19 +550,20 @@ static void __not_in_flash_func(render_text_mode_half_scanline)(scanvideo_scanli
 #endif
 }
 
+#if !PICODOOM_LCD
 static void __noinline render_text_mode_scanline(scanvideo_scanline_buffer_t *buffer, int scanline) {
 #if 1
     const uint8_t *text_data = text_screen_data;
     assert(text_data);
     text_data += TXT_SCREEN_W * 2 * (scanline/8);
     check_text_buffer(buffer);
-    render_text_mode_half_scanline(buffer, text_data, (scanline & 7u)*2 );
+    render_text_mode_half_scanline((uint16_t *)(buffer->data + 1), text_data, (scanline & 7u)*2, scanvideo_frame_number(buffer->scanline_id) & 16);
     finish_text_buffer(buffer);
     if (buffer->link) {
         buffer->link_after = 2;
         buffer->link->link_after = 0;
         check_text_buffer(buffer->link);
-        render_text_mode_half_scanline(buffer->link, text_data, (scanline & 7u)*2 + 1);
+        render_text_mode_half_scanline((uint16_t *)(buffer->link->data + 1), text_data, (scanline & 7u)*2 + 1, scanvideo_frame_number(buffer->link->scanline_id) & 16);
         finish_text_buffer(buffer->link);
     }
 #else
@@ -552,6 +589,7 @@ static void __noinline render_text_mode_scanline(scanvideo_scanline_buffer_t *bu
     buffer->data_used = SCREENWIDTH / 2 + 3;
 #endif
 }
+#endif // !PICODOOM_LCD
 #endif
 
 static void __scratch_x("scanlines") scanline_func_double(uint32_t *dest, int scanline) {
@@ -980,6 +1018,39 @@ void __no_inline_not_in_flash_func(new_frame_stuff)() {
     }
 }
 
+// Draws the overlay patches (status bar, menus, ...) that intersect `scanline`
+// over the pixels already rendered into the line buffer.
+static void __not_in_flash_func(draw_scanline_overlays)(uint16_t *dest, int scanline) {
+    assert(scanline < count_of(vpatchlists->vpatch_starters));
+    int prev = 0;
+    for (int vp = vpatchlists->vpatch_starters[scanline]; vp;) {
+        int next = vpatchlists->vpatch_next[vp];
+        while (vpatchlists->vpatch_next[prev] && vpatchlists->vpatch_next[prev] < vp) {
+            prev = vpatchlists->vpatch_next[prev];
+        }
+        assert(prev != vp);
+        assert(vpatchlists->vpatch_next[prev] != vp);
+        vpatchlists->vpatch_next[vp] = vpatchlists->vpatch_next[prev];
+        vpatchlists->vpatch_next[prev] = vp;
+        prev = vp;
+        vp = next;
+    }
+    vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
+    prev = 0;
+    for (int vp = vpatchlists->vpatch_next[prev]; vp; vp = vpatchlists->vpatch_next[prev]) {
+        patch_t *patch = resolve_vpatch_handle(overlays[vp].entry.patch_handle);
+        int yoff = scanline - overlays[vp].entry.y;
+        if (yoff < vpatch_height(patch)) {
+            vpatchlists->vpatch_doff[vp] = draw_vpatch(dest, patch, &overlays[vp],
+                                                       vpatchlists->vpatch_doff[vp]);
+            prev = vp;
+        } else {
+            vpatchlists->vpatch_next[prev] = vpatchlists->vpatch_next[vp];
+        }
+    }
+}
+
+#if !PICODOOM_LCD
 void __scratch_x("scanlines") fill_scanlines() {
 #if SUPPORT_TEXT
     struct scanvideo_scanline_buffer *buffer = scanvideo_begin_scanline_generation_linked(display_video_type == VIDEO_TYPE_TEXT ? 2 : 1, false);
@@ -1006,33 +1077,7 @@ void __scratch_x("scanlines") fill_scanlines() {
             assert (buffer->data < text_scanline_buffer_start || buffer->data >= text_scanline_buffer_start + TEXT_SCANLINE_BUFFER_TOTAL_WORDS);
             scanline_funcs[display_video_type](buffer->data+1, scanline);
             if (display_video_type >= FIRST_VIDEO_TYPE_WITH_OVERLAYS) {
-                assert(scanline < count_of(vpatchlists->vpatch_starters));
-                int prev = 0;
-                for (int vp = vpatchlists->vpatch_starters[scanline]; vp;) {
-                    int next = vpatchlists->vpatch_next[vp];
-                    while (vpatchlists->vpatch_next[prev] && vpatchlists->vpatch_next[prev] < vp) {
-                        prev = vpatchlists->vpatch_next[prev];
-                    }
-                    assert(prev != vp);
-                    assert(vpatchlists->vpatch_next[prev] != vp);
-                    vpatchlists->vpatch_next[vp] = vpatchlists->vpatch_next[prev];
-                    vpatchlists->vpatch_next[prev] = vp;
-                    prev = vp;
-                    vp = next;
-                }
-                vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
-                prev = 0;
-                for (int vp = vpatchlists->vpatch_next[prev]; vp; vp = vpatchlists->vpatch_next[prev]) {
-                    patch_t *patch = resolve_vpatch_handle(overlays[vp].entry.patch_handle);
-                    int yoff = scanline - overlays[vp].entry.y;
-                    if (yoff < vpatch_height(patch)) {
-                        vpatchlists->vpatch_doff[vp] = draw_vpatch((uint16_t*)(buffer->data + 1), patch, &overlays[vp],
-                                                                   vpatchlists->vpatch_doff[vp]);
-                        prev = vp;
-                    } else {
-                        vpatchlists->vpatch_next[prev] = vpatchlists->vpatch_next[vp];
-                    }
-                }
+                draw_scanline_overlays((uint16_t *)(buffer->data + 1), scanline);
             }
             uint16_t *p = (uint16_t *) buffer->data;
             p[0] = video_doom_offset_raw_run;
@@ -1069,6 +1114,104 @@ void __scratch_x("scanlines") fill_scanlines() {
     }
 #endif
 }
+#else // PICODOOM_LCD
+
+// ---------------------------------------------------------------------------
+// LCD (52Pi EP-0172) video output
+//
+// The game renders SCREENWIDTH x 200 into frame_buffer[] exactly as it does for
+// VGA; only the output stage differs. Each scanline is converted to RGB565 and
+// pushed to the panel with SPI DMA. The end of each line's transfer raises an
+// interrupt which renders and starts the next line, standing in for
+// scanvideo's per-scanline interrupt.
+// ---------------------------------------------------------------------------
+
+static uint16_t __aligned(4) lcd_render_line[SCREENWIDTH];
+static uint16_t __aligned(4) lcd_out_line[2][LCD_OUT_W];
+static int lcd_dma_chan = -1; // cached so the interrupt handler never calls into flash
+#if SUPPORT_TEXT
+static uint16_t __aligned(4) lcd_text_line[TXT_SCREEN_W * 8]; // text mode renders 640 pixels wide
+#endif
+
+static uint16_t lcd_next_line;   // next output line to push this frame
+static bool lcd_frame_running;
+static uint32_t lcd_frame_count; // drives text mode blink
+
+static void __not_in_flash_func(lcd_draw_line)(uint16_t *dest, int scanline) {
+#if SUPPORT_TEXT
+    if (display_video_type == VIDEO_TYPE_TEXT) {
+        const uint8_t *text_data = text_screen_data;
+        assert(text_data);
+        text_data += TXT_SCREEN_W * 2 * (scanline / 8);
+        render_text_mode_half_scanline(lcd_text_line, text_data, (scanline & 7u) * 2, lcd_frame_count & 16);
+        // the text screen is 640 pixels wide; halve it to fit the game's width
+        for (int i = 0; i < SCREENWIDTH; i++) dest[i] = lcd_text_line[i * 2];
+        return;
+    }
+#endif
+    scanline_funcs[display_video_type]((uint32_t *)dest, scanline);
+    if (display_video_type >= FIRST_VIDEO_TYPE_WITH_OVERLAYS) {
+        draw_scanline_overlays(dest, scanline);
+    }
+}
+
+#if LCD_SCALE == 15
+// 320 pixels -> 480 pixels (3:2): every source pair is drawn as a,a,b
+static inline void __not_in_flash_func(lcd_expand_3_2)(const uint16_t *src, uint16_t *dst) {
+    for (int i = 0; i < SCREENWIDTH / 2; i++) {
+        uint16_t a = src[2 * i], b = src[2 * i + 1];
+        *dst++ = a;
+        *dst++ = a;
+        *dst++ = b;
+    }
+}
+#endif
+
+static void __not_in_flash_func(lcd_push_line)(int y) {
+    if (lcd_dma_chan < 0) return;
+    uint16_t *out = lcd_out_line[y & 1];
+#if USE_INTERP
+    // like the VGA scanline IRQ, save/restore the interpolator state if the
+    // renderer currently owns it (see pd_render's interp_in_use)
+    need_save = interp_in_use;
+    interp_updated = 0;
+#endif
+    lcd_draw_line(lcd_render_line, LCD_SRC_LINE(y));
+#if LCD_SCALE == 15
+    lcd_expand_3_2(lcd_render_line, out);
+#else
+    memcpy(out, lcd_render_line, sizeof(lcd_render_line));
+#endif
+    lcd_dma_pixels(out, LCD_OUT_W);
+#if USE_INTERP
+    if (interp_updated && need_save) {
+        interp_restore_static(interp0, &interp0_save);
+        interp_restore_static(interp1, &interp1_save);
+    }
+#endif
+}
+
+static void __not_in_flash_func(lcd_start_frame)(void) {
+    new_frame_stuff();
+    lcd_frame_count++;
+    lcd_stream_begin(LCD_OUT_X, LCD_OUT_Y, LCD_OUT_W, LCD_OUT_H);
+    lcd_next_line = 0;
+    lcd_frame_running = true;
+    lcd_push_line(lcd_next_line++);
+}
+
+static void __not_in_flash_func(lcd_line_irq)(void) {
+    dma_hw->ints0 = 1u << lcd_dma_chan;
+    if (!lcd_frame_running) return;
+    if (lcd_next_line < LCD_OUT_H) {
+        lcd_push_line(lcd_next_line++);
+    } else {
+        // frame is up; immediately start another so the display keeps refreshing
+        lcd_frame_running = false;
+        lcd_start_frame();
+    }
+}
+#endif // PICODOOM_LCD
 #pragma GCC pop_options
 
 #if PICO_ON_DEVICE
@@ -1088,6 +1231,25 @@ static void __not_in_flash_func(free_buffer_callback)() {
 
 //static semaphore_t init_sem;
 static void core1() {
+#if PICODOOM_LCD
+#if PICO_ON_DEVICE
+    irq_set_exclusive_handler(DMA_IRQ_0, lcd_line_irq);
+    // run the video interrupt below the renderer's own interrupts
+    irq_set_priority(DMA_IRQ_0, 0xc0);
+    irq_set_enabled(DMA_IRQ_0, true);
+    dma_channel_set_irq0_enabled(lcd_dma_chan, true);
+#endif
+    sem_release(&core1_launch);
+    lcd_start_frame();
+    while (true) {
+        pd_core1_loop();
+#if PICO_ON_DEVICE
+        tight_loop_contents();
+#else
+        fill_scanlines();
+#endif
+    }
+#else
 #if !PICO_ON_DEVICE
     void simulate_video_pio_video_doom(const uint32_t *dma_data, uint32_t dma_data_size,
                                        uint16_t *pixel_buffer, int32_t max_pixels, int32_t expected_width, bool overlay);
@@ -1113,6 +1275,7 @@ static void core1() {
         fill_scanlines();
 #endif
     }
+#endif
 }
 
 #if PICO_RP2350
@@ -1125,6 +1288,23 @@ void I_InitGraphics(void)
     sem_init(&display_frame_freed, 1, 2);
     sem_init(&core1_launch, 0, 1);
     pd_init();
+#if PICODOOM_LCD
+    if (lcd_init(0)) {
+        lcd_dma_chan = lcd_dma_channel();
+#if LCD_TEST_PATTERN
+        // simple bars so the panel/link can be checked before the game starts
+        lcd_fill_screen(0x0000);
+        lcd_fill_rect(0, 0, 80, LCD_PANEL_H, 0xf800);
+        lcd_fill_rect(80, 0, 80, LCD_PANEL_H, 0x07e0);
+        lcd_fill_rect(160, 0, 80, LCD_PANEL_H, 0x001f);
+        lcd_fill_rect(240, 0, 80, LCD_PANEL_H, 0xffe0);
+        lcd_fill_rect(320, 0, 80, LCD_PANEL_H, 0x07ff);
+        lcd_fill_rect(400, 0, 80, LCD_PANEL_H, 0xf81f);
+        sleep_ms(2000);
+#endif
+        lcd_fill_screen(0x0000);
+    }
+#endif
     multicore_launch_core1(core1);
     // wait for core1 launch as it may do malloc and we have no mutex around that
     sem_acquire_blocking(&core1_launch);
@@ -1386,6 +1566,7 @@ void I_DisplayFPSDots(boolean dots_on)
 {
 }
 
+#if !PICODOOM_LCD
 #if PICO_ON_DEVICE
 bool video_doom_adapt_for_mode(const struct scanvideo_pio_program *program, const struct scanvideo_mode *mode,
                                struct scanvideo_scanline_buffer *missing_scanvideo_scanline_buffer, uint16_t *modifiable_instructions) {
@@ -1516,5 +1697,6 @@ void simulate_video_pio_video_doom(const uint32_t *dma_data, uint32_t dma_data_s
     assert(last_was_black);
 }
 #endif
+#endif // !PICODOOM_LCD
 
 #endif

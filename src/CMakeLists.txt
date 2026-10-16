@@ -639,6 +639,19 @@ if (PICO_SDK)
             TINY_WAD_ADDR=0x10040000
     )
     target_link_libraries(doom_tiny PRIVATE tiny_settings)
+
+    # 52Pi EP-0172 "Pico Breadboard Kit Plus" with a Pico 2 W: the game output
+    # goes to the onboard 480x320 ST7796S SPI panel instead of VGA.
+    if (PICO_ON_DEVICE)
+        add_doom_tiny(_ep0172 render_newhope)
+        target_compile_definitions(doom_tiny_ep0172 PRIVATE
+                TINY_WAD_ADDR=0x10040000
+                PICODOOM_LCD=1
+                $<$<BOOL:${PICODOOM_LCD_SCALE}>:LCD_SCALE=${PICODOOM_LCD_SCALE}>
+        )
+        target_link_libraries(doom_tiny_ep0172 PRIVATE tiny_settings)
+    endif()
+
     add_doom_tiny(_nost render_newhope)
 
     target_compile_definitions(doom_tiny_nost PRIVATE

@@ -14,7 +14,10 @@ if (PICO_ON_DEVICE)
     target_sources(common_pico INTERFACE
             ${CMAKE_CURRENT_LIST_DIR}/blit.S
             ${CMAKE_CURRENT_LIST_DIR}/picoflash.c
+            ${CMAKE_CURRENT_LIST_DIR}/lcd_st7796.c
             )
+    # the LCD driver is only compiled in when a target defines PICODOOM_LCD
+    target_link_libraries(common_pico INTERFACE hardware_spi hardware_dma hardware_adc)
     pico_wrap_function(common_pico malloc)
     pico_wrap_function(common_pico calloc)
     pico_wrap_function(common_pico free)
@@ -36,6 +39,13 @@ target_compile_definitions(common_pico INTERFACE
         PICO_AUDIO_I2S_DMA_IRQ=1
         PICO_USE_SW_SPIN_LOCKS=0
         PICO_USE_STACK_GUARDS=0 # todo we can actually use these sensibly, but right now we do overflow!
+)
+
+# RP2350 errata E2 means the hardware spin locks cannot be used naively by libraries that
+# pick their own lock numbers; let pico-extras overlay the SDK's reserved spin lock ids.
+target_compile_definitions(common_pico INTERFACE
+        PICO_SCANVIDEO_RP2350_OVERLAY_SDK_SPINLOCKS=1
+        PICO_AUDIO_RP2350_OVERLAY_SDK_SPINLOCKS=1
 )
 
 pico_generate_pio_header(common_pico ${CMAKE_CURRENT_LIST_DIR}/video_doom.pio)
