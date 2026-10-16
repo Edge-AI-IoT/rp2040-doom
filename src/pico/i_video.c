@@ -66,11 +66,19 @@
 // The EP-0172 has a 480x320 ST7796S panel driven over SPI, so the VGA scanvideo
 // path is replaced by a line-at-a-time SPI DMA push. The game still renders at
 // 320x200; LCD_SCALE selects a centred 1:1 image or a 3:2 upscale to 480x300.
+// 3:2 fills the panel and costs 2.25x the SPI bandwidth; with clk_peri at
+// 135MHz that is about 34ms per frame, close to the engine's own frame time.
 #ifndef LCD_SCALE
-#define LCD_SCALE 1
+#define LCD_SCALE 15
 #endif
 #ifndef LCD_TEST_PATTERN
 #define LCD_TEST_PATTERN 0
+#endif
+// prints a line every 60 displayed frames: if this stops, the video interrupt
+// chain has died; if it keeps running but display_frame_index stops toggling,
+// the renderer is stuck instead
+#ifndef LCD_HEARTBEAT
+#define LCD_HEARTBEAT 0
 #endif
 #if LCD_SCALE == 15
 #define LCD_OUT_W 480
@@ -1206,6 +1214,12 @@ static void __not_in_flash_func(lcd_push_line)(int y) {
 static void __not_in_flash_func(lcd_start_frame)(void) {
     new_frame_stuff();
     lcd_frame_count++;
+#if LCD_HEARTBEAT
+    if ((lcd_frame_count % 60) == 0) {
+        printf("lcd: frame %u fb %u vt %u\n",
+               (unsigned) lcd_frame_count, (unsigned) display_frame_index, (unsigned) display_video_type);
+    }
+#endif
     lcd_next_line = 0;
     lcd_last_src = -1;
     lcd_frame_running = true;

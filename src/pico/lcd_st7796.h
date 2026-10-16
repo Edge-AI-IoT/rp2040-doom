@@ -19,23 +19,27 @@
 #define LCD_PANEL_W 480
 #define LCD_PANEL_H 320
 
-// MADCTL for landscape. Default 0x68 = MX|MV|BGR, which continues the panel's
-// verified portrait setting of 0x48 (MX|BGR) from the EP-0172 test firmware.
+// MADCTL for landscape. 0x28 = MV|BGR is the vendor's landscape value for this
+// panel and was confirmed by eye on the board (see tools/ep0172_lcd_probe).
+// Note the panel also needs the INVON command (see lcd_init): without it the
+// colours come out inverted (red reads as cyan).
 //
-// If the image is mirrored or rotated wrongly, try the other landscape values
-// 0x28 (MV|BGR), 0xA8 (MY|MV|BGR) or 0xE8 (MX|MY|MV|BGR); clear the BGR bit
-// (0x08) if red and blue come out swapped. Both can be overridden from CMake
-// with -DPICODOOM_LCD_MADCTL=0x...
+// If a different panel lot is mirrored or rotated wrongly, try 0x68
+// (MX|MV|BGR), 0xA8 (MY|MV|BGR) or 0xE8 (MX|MY|MV|BGR); clear the BGR bit
+// (0x08) if red and blue come out swapped. Override from CMake with
+// -DPICODOOM_LCD_MADCTL=0x...
 #ifndef LCD_MADCTL
-#define LCD_MADCTL 0x68
+#define LCD_MADCTL 0x28
 #endif
 
-// Requested SPI clock in MHz. The SPI block rounds this down to the nearest
-// achievable rate, which lcd_init() reports over the serial console. If the
-// panel misbehaves at the default, try 40 or lower.
-// Override from CMake with -DPICODOOM_LCD_SPI_MHZ=40
+// Requested SPI clock in MHz. clk_peri is 135MHz (see i_main.c) and the SPI
+// block needs an even prescaler, so the achievable rates are 67.5, 33.75, 22.5
+// MHz and so on. 68 is deliberately just above 67.5 so the SDK picks the 67.5MHz
+// setting rather than doubling the divider; lcd_init() prints the rate it got.
+// If the panel misbehaves at the default, try 34 (33.75MHz) or lower.
+// Override from CMake with -DPICODOOM_LCD_SPI_MHZ=34
 #ifndef LCD_MHZ
-#define LCD_MHZ 62
+#define LCD_MHZ 68
 #endif
 
 // Bring up SPI0, reset and configure the panel and claim a DMA channel.

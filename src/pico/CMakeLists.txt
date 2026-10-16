@@ -49,7 +49,12 @@ target_compile_definitions(common_pico INTERFACE
 )
 
 pico_generate_pio_header(common_pico ${CMAKE_CURRENT_LIST_DIR}/video_doom.pio)
-target_link_libraries(common_pico INTERFACE pico_stdlib pico_multicore pico_scanvideo_dpi)
+target_link_libraries(common_pico INTERFACE pico_stdlib pico_multicore)
+# NOTE: pico_scanvideo_dpi is deliberately NOT linked here. It defines the
+# DMA_IRQ_0 handler symbol (isr_dma_0), and on RP2350 that is IRQ 10, which the
+# LCD build needs for its own pixel DMA interrupt. Linking it into an LCD target
+# makes irq_set_exclusive_handler(DMA_IRQ_0, ...) fail its assertion.
+# The VGA targets link it explicitly (see add_doom_tiny in ../CMakeLists.txt).
 
 add_library(pico_cd INTERFACE)
 if (TARGET tinyusb_host)

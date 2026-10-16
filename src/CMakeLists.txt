@@ -473,6 +473,15 @@ function(add_doom_tiny SUFFIX RENDER_LIB)
     add_executable(doom_tiny${SUFFIX})
     target_link_libraries(doom_tiny${SUFFIX} PRIVATE game)
 
+    if (SUFFIX STREQUAL "${PICODOOM_LCD_SUFFIX}")
+        # 52Pi EP-0172: output goes to the ST7796S SPI panel instead of VGA.
+        target_compile_definitions(doom_tiny${SUFFIX} PRIVATE PICODOOM_LCD=1)
+    else()
+        # scanvideo provides the VGA output. It must not be linked into the LCD
+        # target: it owns the DMA_IRQ_0 handler symbol on RP2350.
+        target_link_libraries(doom_tiny${SUFFIX} PRIVATE pico_scanvideo_dpi)
+    endif()
+
     target_sources(doom_tiny${SUFFIX} PRIVATE
             tiny_huff.c
             musx_decoder.c
@@ -627,6 +636,9 @@ else()
 endif()
 
 if (PICO_SDK)
+    # the suffix of the 52Pi EP-0172 (SPI LCD) build; see add_doom_tiny
+    set(PICODOOM_LCD_SUFFIX "_ep0172")
+
     add_doom_tiny("" render_newhope)
     add_library(tiny_settings INTERFACE)
     target_compile_definitions(tiny_settings INTERFACE
@@ -646,11 +658,16 @@ if (PICO_SDK)
         add_doom_tiny(_ep0172 render_newhope)
         target_compile_definitions(doom_tiny_ep0172 PRIVATE
                 TINY_WAD_ADDR=0x10040000
-                PICODOOM_LCD=1
                 $<$<BOOL:${PICODOOM_LCD_SCALE}>:LCD_SCALE=${PICODOOM_LCD_SCALE}>
                 $<$<BOOL:${PICODOOM_LCD_MADCTL}>:LCD_MADCTL=${PICODOOM_LCD_MADCTL}>
                 $<$<BOOL:${PICODOOM_LCD_SPI_MHZ}>:LCD_MHZ=${PICODOOM_LCD_SPI_MHZ}>
                 $<$<BOOL:${PICODOOM_LCD_TEST_PATTERN}>:LCD_TEST_PATTERN=${PICODOOM_LCD_TEST_PATTERN}>
+                $<$<BOOL:${PICODOOM_LCD_HEARTBEAT}>:LCD_HEARTBEAT=1>
+                $<$<BOOL:${PICODOOM_JOY_INVERT_X}>:EP0172_JOY_INVERT_X=1>
+                $<$<BOOL:${PICODOOM_JOY_INVERT_Y}>:EP0172_JOY_INVERT_Y=1>
+                $<$<BOOL:${PICODOOM_JOY_SWAP_XY}>:EP0172_JOY_SWAP_XY=1>
+                $<$<BOOL:${PICODOOM_JOY_DEADZONE}>:EP0172_JOY_DEADZONE=${PICODOOM_JOY_DEADZONE}>
+                $<$<BOOL:${PICODOOM_JOY_DEBUG}>:EP0172_JOY_DEBUG=1>
         )
         target_link_libraries(doom_tiny_ep0172 PRIVATE tiny_settings)
 

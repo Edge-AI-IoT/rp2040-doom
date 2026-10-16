@@ -6,10 +6,9 @@ with a Raspberry Pi Pico 2 W, instead of VGA.
 
 [wiki]: https://wiki.52pi.com/index.php?title=EP-0172
 
-> **Status: builds cleanly, not yet tested on hardware.** The display init
-> sequence and the touch controller reset sequence are taken from working
-> EP-0172 test firmware, but the video integration and the control mapping below
-> have only been verified by inspection. See [Bring-up](#bring-up).
+> **Status: runs on hardware.** Display orientation, colour order, buttons,
+> joystick and the frame pipeline have all been verified on a real board. Sound
+> is not implemented. See [Bring-up](#bring-up) for what was measured.
 
 ## Hardware
 
@@ -30,8 +29,8 @@ with a Raspberry Pi Pico 2 W, instead of VGA.
 | LCD RST | GP7 |
 | Touch SDA / SCL | GP8 / GP9 |
 | Touch RST / INT | GP10 / GP11 |
-| Button 1 (fire) | GP15 |
-| Button 2 (use) | GP14 |
+| Fire button ("K1") | GP14 |
+| Use button ("K2") | GP15 |
 | Joystick X / Y | ADC0 (GP26) / ADC1 (GP27) |
 | Buzzer | GP13 |
 
@@ -70,9 +69,8 @@ picotool load -v -t bin doom1.whx -o 0x10040000
 picotool load -v -x build/src/doom_tiny_ep0172.uf2
 ```
 
-The WAD address is fixed at `0x10040000`; the firmware itself ends well before
-it. Do not use the `vgaboard` UF2s from the upstream releases, and do not use a
-`PICO_BOARD` other than `pico2_w` (or `pico2`, if you drop the wireless).
+**The WAD is not optional.** Flashing only the firmware gives a black screen: the
+game panics with `No WXD at 0x10040000` before it ever reaches the display setup.
 
 ## Controls
 
@@ -80,16 +78,11 @@ it. Do not use the `vgaboard` UF2s from the upstream releases, and do not use a
 |---|---|
 | Joystick up / down | walk forward / back |
 | Joystick left / right | turn |
-| Button 1 | fire |
-| Button 2 | use / open door |
+| Button K1 (GP14) | fire |
+| Button K2 (GP15) | use / open door |
 | Tap the screen | Enter (menu select) |
 | Two-finger tap | Escape (menu) |
-| Button 1 + Button 2 together | Escape (menu) — fallback if touch is unavailable |
-
-The board has no keyboard, so Escape and Enter are mapped onto the touch panel.
-If touch does not work, the button chord still opens the menu; joystick up/down
-then navigates and left/right changes settings, but you will not be able to
-confirm a selection until touch is working.
+| K1 + K2 together | Escape (menu) — fallback if touch is unavailable |
 
 A USB keyboard is not supported in this build. A keyboard *can* be tunnelled
 over the UART (GP0/GP1) using [sdl_event_forwarder][fwd], which is very useful
@@ -103,34 +96,14 @@ Pass these to `cmake`:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `PICODOOM_LCD_SCALE` | `1` | `1` = centred 320x200; `15` = upscaled to 480x300 |
-| `PICODOOM_LCD_MADCTL` | `0x68` | panel MADCTL byte, for fixing mirroring/rotation |
-| `PICODOOM_LCD_SPI_MHZ` | `62` | requested SPI clock; the granted rate is printed at boot |
-| `PICODOOM_LCD_TEST_PATTERN` | `0` | `1` draws colour bars for two seconds before Doom starts |
-
-## Bring-up
-
-1. **Serial console.** The build leaves UART0 (GP0/GP1) at 115200 baud. On boot
-   it prints the SPI clock it was actually granted:
-   `lcd: SPI0 requested 62000000 Hz, got ...`.
-2. **Nothing on screen.** Check the SPI clock first, then lower it
-   (`-DPICODOOM_LCD_SPI_MHZ=40`). Also confirm the EP-0172 jumper/0R links for
-   the display are fitted.
-3. **Image mirrored, rotated or the wrong way up.** Try the other landscape
-   MADCTL values: `0x28`, `0x68`, `0xA8`, `0xE8`.
-4. **Red and blue swapped.** Clear the BGR bit: subtract `0x08` from the MADCTL
-   value above.
-5. **Frame rate.** The game renders 320x200 and pushes 200 lines per frame over
-   SPI. At a 62MHz clock the pixels alone take about 17ms per frame, so the
-   display is not the limit at 1x; at `PICODOOM_LCD_SCALE=15` it costs about
-   2.25x that and is the limit. Compare the two.
-6. **Joystick or buttons behave backwards.** The joystick centre is assumed to
-   be 2048 with a dead zone of 384, "up" is assumed to lower the ADC reading,
-   and the buttons are assumed to pull their pins low. All three are easy to
-   flip in `ep0172_controls_poll()` in `src/pico/i_input.c`.
-7. **Touch does nothing.** The GT911 is reset to address `0x5D` by holding INT
-   low through the reset release; if it does not answer, the button chord still
-   opens the menu.
+| `PICODOOM_LCD_SCALE` | `15` | `15` = 480x300 (fills the panel); `1` = centred 320x200 |
+| `PICODOOM_LCD_MADCTL` | `0x28` | panel MADCTL byte |
+| `PICODOOM_LCD_SPI_MHZ` | `68` | requested SPI clock; see the note below |
+| `PICODOOM_LCD_TEST_PATTERN` | `0` | `1` draws colour bars for two seconds at boot |
+| `PICODOOM_JOY_DEADZONE` | `800` | how far the stick must move before it registers |
+| `PICODOOM_JOY_INVERT_X` / `_Y` | `1` / `1` | reverse an axis |
+| `PICODOOM_JOY_SWAP_XY` | `0` | exchange the two axes (if the stick is cross-wired) |
+| `PICODOOM_JOY_DEBUG` | `0` | print joystick/button changes on the serial console |
 
 ## How it works
 
@@ -145,27 +118,75 @@ output stage differs from the VGA build:
   transfer raises an interrupt which renders and starts the next line. This
   replaces scanvideo's per-scanline interrupt, so the core-to-core frame
   handshake, the status bar, menus, screen melt and text mode all keep working.
+  At `LCD_SCALE=15` each source line is drawn once and reused for the duplicated
+  output rows, because the scanline renderers are stateful.
 * `src/pico/i_input.c` polls the joystick, buttons and touch controller and
   synthesises the same key events the UART and USB keyboard paths produce.
 
 The panel's address counter wraps inside its window, so the window is programmed
 once and frames stream back to back with no per-frame command traffic.
 
+### Three things that are easy to get wrong
+
+1. **`pico_scanvideo_dpi` must not be linked into the LCD build.** It defines the
+   `DMA_IRQ_0` handler symbol (`isr_dma_0`), and on RP2350 `DMA_IRQ_0` is IRQ 10,
+   which the LCD build needs for its own pixel DMA. Linking both makes
+   `irq_set_exclusive_handler(DMA_IRQ_0, ...)` fail its assertion and core 1
+   never gets past the first line. This is why `add_doom_tiny` links scanvideo
+   only into the VGA targets.
+2. **`clk_peri` is parked on the 48MHz USB clock** whenever the system PLL is
+   reconfigured (`PICO_CLOCK_ADJUST_PERI_CLOCK_WITH_SYS_CLOCK` defaults to 0),
+   which would hold the SPI at 24MHz. `i_main.c` puts it back on PLL_SYS / 2 =
+   135MHz for the LCD build.
+3. **The SPI prescaler must be even**, and the SDK also uses the post-divider, so
+   from 135MHz the only useful rates are 67.5, 33.75 and 22.5MHz. Requesting
+   "67" gives 33.75MHz; the default asks for 68 to land on 67.5MHz.
+
+## Bring-up
+
+1. **Serial console.** UART0 (GP0/GP1) at 115200 baud. At boot it prints
+   `lcd: SPI0 requested ... got ...` — the second number is what the SPI block
+   actually granted.
+2. **Nothing on screen.** Check that the WAD is present (see *Flash*), then the
+   SPI clock, then lower it (`-DPICODOOM_LCD_SPI_MHZ=34`).
+3. **Image mirrored, rotated or the wrong way up.** Use
+   `tools/ep0172_lcd_probe`: it cycles every landscape MADCTL value with a
+   pattern of N white squares plus four coloured quadrants, so the correct value
+   can be identified by eye in one flash. It also reports joystick and button
+   activity over the serial console.
+4. **Red and blue swapped.** Clear the BGR bit (0x08) in the MADCTL value.
+5. **Colours inverted (red looks cyan, white looks black).** The panel needs the
+   `0x21` (INVON) command; `lcd_init()` sends it. Without it this panel comes up
+   as a photographic negative.
+6. **Joystick backwards or too twitchy.** See `PICODOOM_JOY_INVERT_X/_Y`,
+   `PICODOOM_JOY_SWAP_XY` and `PICODOOM_JOY_DEADZONE` above, and use
+   `PICODOOM_JOY_DEBUG=1` to see the raw values.
+
+### Measured on hardware
+
+* SPI runs at 67.5MHz. At `LCD_SCALE=15` a frame is 480x300x2 = 288000 bytes,
+  about 34ms of SPI time, which is close to the engine's own frame time.
+* The joystick rests at about 1863/1816 rather than mid-scale, and swings roughly
+  10..3700 on X and 10..4093 on Y, so the centre is measured at startup rather
+  than assumed to be 2048.
+* Both joystick axes are reversed relative to the board's silkscreen.
+
 ## Known limitations
 
 * No sound. The buzzer is on GP13 and the I2S audio path (which would claim
   GP26/GP27, the joystick pins) is disabled in this build.
-* No tearing control. The panel's sync/tearing pin is not wired, so a frame
-  being pushed may be torn if the game's frame rate and the push rate differ.
+* No tearing control. The panel's sync/tearing pin is not wired, so a frame may
+  be torn when the push rate and the game's frame rate differ.
 * Touch only reports taps; there is no pointer, so the menu is driven with the
-  joystick.
+  joystick. A two-finger tap is reported by the controller but was not reliable
+  in testing, hence the button chord.
 * Saving to flash is not implemented upstream either (`picoflash_sector_program`
   is never called), so the save-game path is untested.
+* 3:2 scaling is nearest-neighbour, so the image is slightly uneven horizontally.
 
 ## Next steps
 
-1. Verify the panel and controls on hardware; adjust MADCTL and the SPI clock.
-2. Measure the real frame rate at 1x and 1.5x and pick a default.
-3. Add sound through the GP13 buzzer (`pico_audio_pwm` in pico-extras).
-4. Use touch coordinates for weapon selection once the axis mapping is
+1. Sound through the GP13 buzzer (`pico_audio_pwm` in pico-extras).
+2. Use touch coordinates for weapon selection once the axis mapping is
    calibrated against the chosen MADCTL value.
+3. Consider transferring more than one scanline per DMA to cut per-line overhead.

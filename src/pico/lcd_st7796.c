@@ -204,6 +204,10 @@ bool lcd_init(uint32_t baud) {
     lcd_data1(0x69);
     sleep_ms(120);
     lcd_cmd(0x29);              // display on
+    // This panel comes up with the pixel data inverted (red reads as cyan and
+    // white as black); INVON restores normal colours. The vendor driver for
+    // this board does the same.
+    lcd_cmd(0x21);
     wait_spi();
 
     return true;

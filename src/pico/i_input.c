@@ -34,6 +34,8 @@
 #include "hardware/uart.h"
 #include <stdlib.h>
 #if PICODOOM_LCD
+#include <stdio.h>
+#include "pico/stdlib.h"
 #include "hardware/adc.h"
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
@@ -525,8 +527,8 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
 // two-finger tap and, as a fallback, from pressing both buttons at once.
 // ---------------------------------------------------------------------------
 
-#define EP0172_BTN1_PIN 15
-#define EP0172_BTN2_PIN 14
+#define EP0172_FIRE_PIN 14
+#define EP0172_USE_PIN 15
 #define EP0172_TOUCH_SDA 8
 #define EP0172_TOUCH_SCL 9
 #define EP0172_TOUCH_RST 10
@@ -534,10 +536,31 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
 #define EP0172_TOUCH_ADDR 0x5D
 #define EP0172_JOY_ADC_X 0
 #define EP0172_JOY_ADC_Y 1
-// ~9% of the 0..4095 range either side of centre
-#define EP0172_JOY_DEADZONE 384
+// ~20% of the full 0..4095 scale either side of the measured centre; raise it
+// to make the stick less twitchy, lower it to make it more responsive
+#ifndef EP0172_JOY_DEADZONE
+#define EP0172_JOY_DEADZONE 800
+#endif
+
+// The joystick axes depend on how the stick is wired: both axes are reversed on
+// this board, so they are inverted by default. EP0172_JOY_SWAP_XY exchanges the
+// two axes instead, for a board where the stick is cross-wired.
+#ifndef EP0172_JOY_INVERT_X
+#define EP0172_JOY_INVERT_X 1
+#endif
+#ifndef EP0172_JOY_INVERT_Y
+#define EP0172_JOY_INVERT_Y 1
+#endif
+#ifndef EP0172_JOY_SWAP_XY
+#define EP0172_JOY_SWAP_XY 0
+#endif
+#ifndef EP0172_JOY_DEBUG
+#define EP0172_JOY_DEBUG 0
+#endif
 
 #define GT911_REG_STATUS 0x814E
+// an I2C transaction must never be able to hang the game loop
+#define EP0172_TOUCH_I2C_TIMEOUT_US 3000
 
 // SDL scancodes that are not in the shared enum above
 enum {
@@ -578,6 +601,13 @@ static uint8_t ep0172_prev_keys;
 static bool ep0172_buttons_inited;
 static bool ep0172_touch_present;
 static uint8_t ep0172_touch_keys;
+static int ep0172_touch_failures;
+static uint16_t ep0172_joy_rest_x = 2048, ep0172_joy_rest_y = 2048;
+
+static uint16_t ep0172_joy_read(int input) {
+    adc_select_input(input);
+    return adc_read();
+}
 
 static void ep0172_controls_init(void) {
     if (ep0172_buttons_inited) return;
@@ -587,21 +617,34 @@ static void ep0172_controls_init(void) {
     adc_gpio_init(27);
 
     // active-low buttons; the RP2350 pull-down erratum (E9) only affects
-    // pull-downs so use the internal pull-ups
-    gpio_init(EP0172_BTN1_PIN);
-    gpio_set_dir(EP0172_BTN1_PIN, GPIO_IN);
-    gpio_pull_up(EP0172_BTN1_PIN);
-    gpio_init(EP0172_BTN2_PIN);
-    gpio_set_dir(EP0172_BTN2_PIN, GPIO_IN);
-    gpio_pull_up(EP0172_BTN2_PIN);
+    // pull-downs so use the internal pull-ups. GP14 is the "K1" button on the
+    // board silkscreen and is used for fire; GP15 ("K2") is use/open.
+    gpio_init(EP0172_FIRE_PIN);
+    gpio_set_dir(EP0172_FIRE_PIN, GPIO_IN);
+    gpio_pull_up(EP0172_FIRE_PIN);
+    gpio_init(EP0172_USE_PIN);
+    gpio_set_dir(EP0172_USE_PIN, GPIO_IN);
+    gpio_pull_up(EP0172_USE_PIN);
+
+    // the stick's electrical centre is not necessarily mid-scale, so measure it
+    uint32_t sx = 0, sy = 0;
+    for (int i = 0; i < 16; i++) {
+        sx += ep0172_joy_read(EP0172_JOY_ADC_X);
+        sy += ep0172_joy_read(EP0172_JOY_ADC_Y);
+        sleep_us(500);
+    }
+    ep0172_joy_rest_x = sx / 16;
+    ep0172_joy_rest_y = sy / 16;
 
     ep0172_buttons_inited = true;
 }
 
 static bool ep0172_i2c_read(uint16_t reg, uint8_t *buf, size_t len) {
     uint8_t a[2] = {(uint8_t) (reg >> 8), (uint8_t) (reg & 0xff)};
-    if (i2c_write_blocking(i2c0, EP0172_TOUCH_ADDR, a, 2, true) < 0) return false;
-    return i2c_read_blocking(i2c0, EP0172_TOUCH_ADDR, buf, len, false) == (int) len;
+    // Timeouts matter here: this runs in the game loop on core 0, and a stuck
+    // I2C bus would otherwise spin forever and freeze the whole game.
+    if (i2c_write_timeout_us(i2c0, EP0172_TOUCH_ADDR, a, 2, true, EP0172_TOUCH_I2C_TIMEOUT_US) < 0) return false;
+    return i2c_read_timeout_us(i2c0, EP0172_TOUCH_ADDR, buf, len, false, EP0172_TOUCH_I2C_TIMEOUT_US) == (int) len;
 }
 
 static void ep0172_touch_init(void) {
@@ -640,13 +683,19 @@ static uint8_t ep0172_touch_poll(void) {
     if (!ep0172_touch_present) return ep0172_touch_keys;
 
     uint8_t status;
-    if (!ep0172_i2c_read(GT911_REG_STATUS, &status, 1)) return ep0172_touch_keys;
+    if (!ep0172_i2c_read(GT911_REG_STATUS, &status, 1)) {
+        // a few failures in a row means the controller is not there (or the bus
+        // is wedged); stop polling it rather than wasting time every tic
+        if (++ep0172_touch_failures > 32) ep0172_touch_present = false;
+        return ep0172_touch_keys;
+    }
+    ep0172_touch_failures = 0;
     if (!(status & 0x80)) return ep0172_touch_keys;
 
     uint8_t points = status & 0x0f;
     // consuming the sample is what lets the controller take the next one
     static const uint8_t clear[3] = {(uint8_t) (GT911_REG_STATUS >> 8), (uint8_t) GT911_REG_STATUS, 0};
-    i2c_write_blocking(i2c0, EP0172_TOUCH_ADDR, clear, 3, false);
+    i2c_write_timeout_us(i2c0, EP0172_TOUCH_ADDR, clear, 3, false, EP0172_TOUCH_I2C_TIMEOUT_US);
 
     if (points == 0) ep0172_touch_keys = 0;
     else if (points == 1) ep0172_touch_keys = EP0172_KEY_ENTER;
@@ -657,18 +706,49 @@ static uint8_t ep0172_touch_poll(void) {
 static void ep0172_controls_poll(void) {
     if (!ep0172_buttons_inited) return;
 
-    adc_select_input(EP0172_JOY_ADC_X);
-    uint16_t x = adc_read();
-    adc_select_input(EP0172_JOY_ADC_Y);
-    uint16_t y = adc_read();
+    uint16_t x = ep0172_joy_read(EP0172_JOY_ADC_X);
+    uint16_t y = ep0172_joy_read(EP0172_JOY_ADC_Y);
+
+    int dx = (int) x - (int) ep0172_joy_rest_x;
+    int dy = (int) y - (int) ep0172_joy_rest_y;
+#if EP0172_JOY_SWAP_XY
+    {
+        int t = dx;
+        dx = dy;
+        dy = t;
+    }
+#endif
+#if EP0172_JOY_INVERT_X
+    dx = -dx;
+#endif
+#if EP0172_JOY_INVERT_Y
+    dy = -dy;
+#endif
+
+#if EP0172_JOY_DEBUG
+    {
+        // print only on a direction change, so this does not slow the game down
+        static int last_dir;
+        int dir = (dy < -EP0172_JOY_DEADZONE ? 1 : 0) | (dy > EP0172_JOY_DEADZONE ? 2 : 0) |
+                  (dx < -EP0172_JOY_DEADZONE ? 4 : 0) | (dx > EP0172_JOY_DEADZONE ? 8 : 0);
+        if (dir != last_dir) {
+            printf("joy x=%4u y=%4u rest %4u/%4u dir %s%s%s%s fire=%d use=%d\n",
+                   x, y, ep0172_joy_rest_x, ep0172_joy_rest_y,
+                   (dir & 1) ? "UP " : "", (dir & 2) ? "DOWN " : "",
+                   (dir & 4) ? "LEFT " : "", (dir & 8) ? "RIGHT " : "",
+                   !gpio_get(EP0172_FIRE_PIN), !gpio_get(EP0172_USE_PIN));
+            last_dir = dir;
+        }
+    }
+#endif
 
     uint8_t keys = ep0172_touch_poll();
-    if (y < 2048 - EP0172_JOY_DEADZONE) keys |= EP0172_KEY_UP;
-    if (y > 2048 + EP0172_JOY_DEADZONE) keys |= EP0172_KEY_DOWN;
-    if (x < 2048 - EP0172_JOY_DEADZONE) keys |= EP0172_KEY_LEFT;
-    if (x > 2048 + EP0172_JOY_DEADZONE) keys |= EP0172_KEY_RIGHT;
-    if (!gpio_get(EP0172_BTN1_PIN)) keys |= EP0172_KEY_FIRE;
-    if (!gpio_get(EP0172_BTN2_PIN)) keys |= EP0172_KEY_USE;
+    if (dy < -EP0172_JOY_DEADZONE) keys |= EP0172_KEY_UP;
+    if (dy > EP0172_JOY_DEADZONE) keys |= EP0172_KEY_DOWN;
+    if (dx < -EP0172_JOY_DEADZONE) keys |= EP0172_KEY_LEFT;
+    if (dx > EP0172_JOY_DEADZONE) keys |= EP0172_KEY_RIGHT;
+    if (!gpio_get(EP0172_FIRE_PIN)) keys |= EP0172_KEY_FIRE;
+    if (!gpio_get(EP0172_USE_PIN)) keys |= EP0172_KEY_USE;
     // both buttons together also opens/closes the menu
     if ((keys & (EP0172_KEY_FIRE | EP0172_KEY_USE)) == (EP0172_KEY_FIRE | EP0172_KEY_USE)) {
         keys |= EP0172_KEY_ESCAPE;

@@ -80,6 +80,16 @@ int main(int argc, char **argv)
     busy_wait_us(1000);
     // todo pause? is this the cause of the cold start issue?
     set_sys_clock_khz(270000, true);
+#if PICODOOM_LCD
+    // Reconfiguring the system PLL makes the SDK park clk_peri on the 48MHz USB
+    // clock (see PICO_CLOCK_ADJUST_PERI_CLOCK_WITH_SYS_CLOCK in clocks.c), which
+    // would hold the LCD's SPI down to 24MHz and make the panel the frame rate
+    // bottleneck. Put it back on PLL_SYS divided by two: 135MHz, the fastest
+    // value for clk_peri that is still within the RP2350's 150MHz limit.
+    clock_configure(clk_peri, 0,
+                    CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
+                    270000000, 135000000);
+#endif
 #if !USE_PICO_NET
     // debug ?
 //    gpio_debug_pins_init();
