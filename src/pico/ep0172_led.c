@@ -33,6 +33,14 @@
 #define LED_FLASH_US 25000
 #endif
 
+// pickup pulse, same treatment
+#ifndef LED_BONUS_LEVEL
+#define LED_BONUS_LEVEL 30
+#endif
+#ifndef LED_BONUS_US
+#define LED_BONUS_US 120000
+#endif
+
 static PIO led_pio;
 static uint led_sm = 0;
 static bool led_ready;
@@ -103,9 +111,19 @@ void ep0172_led_update(void) {
     uint8_t r = level(p->damagecount, 4);
     if (p->damagecount > 0 && r < 140) r = 140;
 
-    // picking something up: green, fading with bonuscount. Half brightness: the
-    // LED points at the player, so it does not need to be bright.
-    uint8_t g = (uint8_t) (level(p->bonuscount, 8) / 2);
+    // picking something up: green, treated like the muzzle flash. Dim, and a
+    // short pulse timed in real time rather than following bonuscount, so it is
+    // a blink rather than a glow. A little longer than the flash because
+    // pickups are further apart.
+    static bool was_bonus;
+    static uint32_t bonus_start;
+    bool bonus = p->bonuscount > 0;
+    if (bonus && !was_bonus) bonus_start = time_us_32();
+    was_bonus = bonus;
+    uint8_t g = 0;
+    if (bonus && (uint32_t) (time_us_32() - bonus_start) < LED_BONUS_US) {
+        g = LED_BONUS_LEVEL;
+    }
 
     // muzzle flash: white, and it wins over the other two. Kept very dim (the
     // LED points at the player) and timed in real time rather than by the
