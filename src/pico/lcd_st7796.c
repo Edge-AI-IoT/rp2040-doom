@@ -170,6 +170,15 @@ bool lcd_init(uint32_t baud) {
     gpio_set_dir(LCD_PIN_RST, GPIO_OUT);
     gpio_put(LCD_PIN_RST, 1);
 
+    // The panel's control lines run alongside the SPI clock on this board, and a
+    // glitch on RST resets the panel (which shows up as inverted colours and
+    // then a black screen because a reset leaves it inverted and asleep). The
+    // internal pull-ups add a little resistance to a glitch in the dangerous
+    // direction, a low pulse, for free.
+    gpio_pull_up(LCD_PIN_RST);
+    gpio_pull_up(LCD_PIN_DC);
+    gpio_pull_up(LCD_PIN_CS);
+
     dma_chan = dma_claim_unused_channel(false);
     if (dma_chan < 0) return false;
 

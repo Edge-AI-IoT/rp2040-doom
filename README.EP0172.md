@@ -204,6 +204,28 @@ The mixer is unchanged. The output downmixes to mono, converts each sample to a
 streams the ring into the PWM slice's compare register, paced by DMA timer 0 at
 49.7kHz, and the read address wraps inside the ring so the stream never stops.
 
+### A hardware quirk: the buzzer disturbs the panel
+
+On hardware the display was seen going inverted and then black after a while.
+The heartbeats showed our side still running perfectly (24 fps, 15us per line
+handler, clocks correct, no faults), so the panel itself was being reset: a
+reset leaves it with inversion off (inverted colours) and asleep (black).
+
+It only happened **once sound was enabled**, and only while the buzzer was
+actually driven. Driving the buzzer couples into the panel's control lines, and
+a glitch on RST resets it. **Internal pull-ups on RST, DC and CS fix it** (see
+`lcd_init`): they add resistance to a glitch in the dangerous direction, a low
+pulse, and the display now runs with sound on.
+
+If it ever comes back, the next things to try are driving the buzzer's pin at
+2mA instead of 4mA (slower edges, less current) or a 100nF capacitor from the
+panel's 3.3V to GND and from GP7 to GND, at the panel end.
+
+Re-sending the panel's registers at every frame start sounds like a good way to
+make this self-healing, but it does not work on this panel: it left the screen
+white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
+`LCD_DRIVE_12MA` (12mA edges upset the panel at 67.5MHz).
+
 ### Three things that are easy to get wrong
 
 1. **`pico_scanvideo_dpi` must not be linked into the LCD build.** It defines the
