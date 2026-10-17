@@ -24,6 +24,15 @@
 
 #define LED_PIN 12
 
+// muzzle flash: how dim, and how long in microseconds. The weapon's flash
+// sprite lasts about two tics (57ms); this is shorter and can be tuned freely.
+#ifndef LED_FLASH_LEVEL
+#define LED_FLASH_LEVEL 25
+#endif
+#ifndef LED_FLASH_US
+#define LED_FLASH_US 25000
+#endif
+
 static PIO led_pio;
 static uint led_sm = 0;
 static bool led_ready;
@@ -98,8 +107,18 @@ void ep0172_led_update(void) {
     // LED points at the player, so it does not need to be bright.
     uint8_t g = (uint8_t) (level(p->bonuscount, 8) / 2);
 
-    // muzzle flash: white, and it wins over the other two
-    uint8_t w = firing ? 60 : 0;
+    // muzzle flash: white, and it wins over the other two. Kept very dim (the
+    // LED points at the player) and timed in real time rather than by the
+    // weapon's flash sprite, so it is a brief flick rather than lasting the
+    // sprite's couple of tics.
+    static bool was_firing;
+    static uint32_t flash_start;
+    if (firing && !was_firing) flash_start = time_us_32();
+    was_firing = firing;
+    uint8_t w = 0;
+    if (firing && (uint32_t) (time_us_32() - flash_start) < LED_FLASH_US) {
+        w = LED_FLASH_LEVEL;
+    }
 
     if (w) {
         led_write(led_grb(w, w, w));
