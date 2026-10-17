@@ -88,10 +88,11 @@ void ep0172_led_update(void) {
     // firing: a short white flash, deliberately not at full brightness
     bool firing = p->psprites[ps_flash].state != NULL;
 
-    // being hit: red, reaching full brightness quickly and then fading with
-    // damagecount (about half a second). 8 rather than 16 so even a small hit
-    // is clearly visible.
-    uint8_t r = level(p->damagecount, 8);
+    // being hit: red. It saturates almost immediately (4 rather than 8) and
+    // never drops below 140 while damagecount is still running, so a hit is a
+    // solid red flash rather than a quick blink that fades to nothing.
+    uint8_t r = level(p->damagecount, 4);
+    if (p->damagecount > 0 && r < 140) r = 140;
 
     // picking something up: green, fading with bonuscount. Half brightness: the
     // LED points at the player, so it does not need to be bright.
