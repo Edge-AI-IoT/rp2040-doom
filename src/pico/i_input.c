@@ -542,11 +542,12 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
 #define EP0172_JOY_DEADZONE 800
 #endif
 
-// The joystick axes depend on how the stick is wired: both axes are reversed on
-// this board, so they are inverted by default. EP0172_JOY_SWAP_XY exchanges the
-// two axes instead, for a board where the stick is cross-wired.
+// The joystick axes depend on how the stick is wired. On this board the Y axis
+// is reversed (pushing up would otherwise walk backwards) while X is not, so
+// only Y is inverted by default. EP0172_JOY_SWAP_XY exchanges the two axes
+// instead, for a board where the stick is cross-wired.
 #ifndef EP0172_JOY_INVERT_X
-#define EP0172_JOY_INVERT_X 1
+#define EP0172_JOY_INVERT_X 0
 #endif
 #ifndef EP0172_JOY_INVERT_Y
 #define EP0172_JOY_INVERT_Y 1
