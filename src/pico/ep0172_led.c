@@ -1,0 +1,106 @@
+//
+// The EP-0172's RGB LED (a WS2812 on GP12) used as a game feedback light.
+//
+// The game gives us three numbers that already decay on their own, so the LED
+// fades by itself without any extra timing:
+//   damagecount  set when the player is hit, counts down over about half a second
+//   bonuscount   set when something is picked up
+//   the muzzle flash sprite, which is present for a few tics after firing
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+
+#include <stdio.h>
+#include "pico/stdlib.h"
+#include "hardware/clocks.h"
+#include "hardware/pio.h"
+
+#include "doom/d_player.h"
+#include "doom/doomstat.h"
+#include "doom/p_pspr.h"
+
+#include "ep0172_led.h"
+#include "ws2812.pio.h"
+
+#define LED_PIN 12
+
+static PIO led_pio;
+static uint led_sm = 0;
+static bool led_ready;
+static uint32_t led_last;
+
+static inline uint32_t led_grb(uint8_t r, uint8_t g, uint8_t b) {
+    // WS2812 wants green, then red, then blue, most significant byte first
+    return ((uint32_t) g << 16) | ((uint32_t) r << 8) | (uint32_t) b;
+}
+
+static void led_write(uint32_t grb) {
+    if (!led_ready || grb == led_last) return;
+    led_last = grb;
+    // the PIO program takes the top 24 bits
+    pio_sm_put_blocking(led_pio, led_sm, grb << 8u);
+}
+
+void ep0172_led_init(void) {
+    if (led_ready) return;
+
+    led_pio = pio0;
+    if (!pio_can_add_program(led_pio, &ws2812_program)) {
+        printf("led: no PIO room for the WS2812 program\n");
+        return;
+    }
+    uint offset = pio_add_program(led_pio, &ws2812_program);
+    pio_sm_claim(led_pio, led_sm);
+
+    pio_sm_config c = ws2812_program_get_default_config(offset);
+    sm_config_set_sideset_pins(&c, LED_PIN);
+    // shift left, autopull, 24 bits per pixel
+    sm_config_set_out_shift(&c, false, true, 24);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    // T1 + T2 + T3 is 10 state machine cycles per bit, and a bit is 1.25us, so
+    // the state machine needs an 8MHz clock whatever the system clock is
+    uint32_t sys = clock_get_hz(clk_sys);
+    sm_config_set_clkdiv_int_frac(&c, sys / 8000000u, (uint8_t) (((sys % 8000000u) * 256u) / 8000000u));
+
+    pio_gpio_init(led_pio, LED_PIN);
+    pio_sm_set_consecutive_pindirs(led_pio, led_sm, LED_PIN, 1, true);
+    pio_sm_init(led_pio, led_sm, offset, &c);
+    pio_sm_set_enabled(led_pio, led_sm, true);
+
+    led_ready = true;
+    led_write(0);
+}
+
+// A 0..255 level as a brightness for one colour channel, with a little gamma so
+// the fade looks even rather than falling off a cliff at the end.
+static uint8_t level(int value, int full_at) {
+    if (value <= 0) return 0;
+    if (value >= full_at) return 255;
+    uint32_t t = (uint32_t) value * 255u / (uint32_t) full_at;
+    return (uint8_t) ((t * t) / 255u);
+}
+
+void ep0172_led_update(void) {
+    if (!led_ready) return;
+
+    player_t *p = &players[consoleplayer];
+
+    // firing: a short white flash, fading over the few tics the flash lasts
+    bool firing = p->psprites[ps_flash].state != NULL;
+
+    // being hit: red, fading with damagecount (about half a second)
+    uint8_t r = level(p->damagecount, 16);
+
+    // picking something up: green, fading with bonuscount
+    uint8_t g = level(p->bonuscount, 16);
+
+    // muzzle flash: white, and it wins over the other two
+    uint8_t w = firing ? 255 : 0;
+
+    if (w) {
+        led_write(led_grb(w, w, w));
+    } else {
+        // never fully dark: a dim idle colour so the LED is obviously alive
+        led_write(led_grb(r, g ? g : 6, 12));
+    }
+}

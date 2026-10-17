@@ -1,0 +1,23 @@
+; WS2812 (addressable RGB LED) driver, for the EP-0172's RGB LED on GP12.
+; One bit is 1.25us: high for T1+T2 cycles then low for T3, where a long high is
+; a 1 and a short high is a 0. With T1+T2+T3 = 10 cycles the state machine must
+; run at 8MHz, which the driver sets with the clock divider.
+;
+; SPDX-License-Identifier: BSD-3-Clause
+
+.program ws2812
+.side_set 1
+
+.define public T1 2
+.define public T2 5
+.define public T3 3
+
+.wrap_target
+bitloop:
+    out x, 1       side 0 [T3 - 1]
+    jmp !x do_zero side 1 [T1 - 1]
+do_one:
+    jmp  bitloop   side 1 [T2 - 1]
+do_zero:
+    nop            side 0 [T2 - 1]
+.wrap

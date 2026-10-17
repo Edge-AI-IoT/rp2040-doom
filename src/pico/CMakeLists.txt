@@ -17,6 +17,7 @@ if (PICO_ON_DEVICE)
             ${CMAKE_CURRENT_LIST_DIR}/lcd_st7796.c
             ${CMAKE_CURRENT_LIST_DIR}/fault_report.c
             ${CMAKE_CURRENT_LIST_DIR}/i_pcspeaker.c
+            ${CMAKE_CURRENT_LIST_DIR}/ep0172_led.c
             )
     # the LCD driver is only compiled in when a target defines PICODOOM_LCD
     target_link_libraries(common_pico INTERFACE hardware_spi hardware_dma hardware_adc hardware_pwm)
@@ -51,6 +52,7 @@ target_compile_definitions(common_pico INTERFACE
 )
 
 pico_generate_pio_header(common_pico ${CMAKE_CURRENT_LIST_DIR}/video_doom.pio)
+pico_generate_pio_header(common_pico ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 target_link_libraries(common_pico INTERFACE pico_stdlib pico_multicore)
 # NOTE: pico_scanvideo_dpi is deliberately NOT linked here. It defines the
 # DMA_IRQ_0 handler symbol (isr_dma_0), and on RP2350 that is IRQ 10, which the

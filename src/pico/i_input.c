@@ -41,6 +41,7 @@
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
 #include "lcd_st7796.h"
+#include "ep0172_led.h"
 #endif
 #if USB_SUPPORT
 #include "pico/binary_info.h"
@@ -843,6 +844,9 @@ static void pico_quit(void) {
 #endif
 
 void I_InputInit(void) {
+#if PICODOOM_LCD
+    ep0172_led_init();
+#endif
 #if PICO_NO_HARDWARE
     platform_key_down = pico_key_down;
     platform_key_up = pico_key_up;
@@ -866,6 +870,7 @@ void I_GetEvent() {
 void I_GetEventTimeout(int key_timeout) {
 #if PICODOOM_LCD
     ep0172_controls_poll();
+    ep0172_led_update();
 #endif
 #if PICO_ON_DEVICE && !NO_USE_UART
     if (uart_is_readable(uart_default)) {
