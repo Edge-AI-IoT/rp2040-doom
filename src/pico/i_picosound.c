@@ -35,7 +35,10 @@
 #include "pico/audio_i2s.h"
 #include "pico/binary_info.h"
 #include "hardware/gpio.h"
-#if PICODOOM_LCD
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+#include "i_pcspeaker.h"
+#endif
+#if PICODOOM_LCD && PICODOOM_SOUND == 2
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/pwm.h"
@@ -72,7 +75,7 @@ struct channel_s
 
 static struct audio_buffer_pool *producer_pool;
 
-#if PICODOOM_LCD
+#if PICODOOM_LCD && PICODOOM_SOUND == 2
 // ======================= PWM audio output (EP-0172 buzzer) ==================
 //
 // The mixer below produces interleaved stereo S16. This output downmixes it to
@@ -204,7 +207,7 @@ static void pwm_audio_give_buffer(audio_buffer_t *buffer) {
 #else
 #define pwm_audio_take_buffer() take_audio_buffer(producer_pool, false)
 #define pwm_audio_give_buffer(b) give_audio_buffer(producer_pool, (b))
-#endif // PICODOOM_LCD
+#endif // PICODOOM_LCD && PICODOOM_SOUND == 2
 
 static struct audio_format audio_format = {
         .format = AUDIO_BUFFER_FORMAT_PCM_S16,
@@ -427,6 +430,12 @@ static void I_Pico_UpdateSoundParams(int handle, int vol, int sep)
         return;
     }
 
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    (void) sep;
+    pcspeaker_set_volume(vol);
+    return;
+#endif
+
     // todo graham seems unnecessary
     left = ((254 - sep) * vol) / 127;
     right = ((sep) * vol) / 127;
@@ -442,6 +451,11 @@ static void I_Pico_UpdateSoundParams(int handle, int vol, int sep)
 
 static int I_Pico_StartSound(should_be_const sfxinfo_t *sfxinfo, int channel, int vol, int sep, int pitch)
 {
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    // the buzzer plays one effect at a time; a new one replaces it
+    pcspeaker_start(sfxinfo->name, vol);
+    return channel;
+#else
     if (!check_and_init_channel(channel)) return -1;
 
     stop_channel(channel);
@@ -451,25 +465,40 @@ static int I_Pico_StartSound(should_be_const sfxinfo_t *sfxinfo, int channel, in
     }
     I_Pico_UpdateSoundParams(channel, vol, sep);
     return channel;
+#endif
 }
 
 static void I_Pico_StopSound(int channel)
 {
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    (void) channel;
+    pcspeaker_stop();
+#else
     if (check_and_init_channel(channel)) {
 
     }
+#endif
 }
 
 static boolean I_Pico_SoundIsPlaying(int channel)
 {
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    (void) channel;
+    return pcspeaker_playing();
+#else
     if (!check_and_init_channel(channel)) return false;
     return is_channel_playing(channel);
+#endif
 }
 
 static void I_Pico_UpdateSound(void)
 {
     if (!sound_initialized) return;
-#if PICODOOM_LCD
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    // PC speaker mode: the buzzer plays its own tone list from a timer, so
+    // there is nothing to mix and no audio buffers to fill
+    return;
+#elif PICODOOM_LCD && PICODOOM_SOUND == 2
     // only mix when the PWM ring has room for a whole buffer, otherwise we
     // would run the OPL emulator far more often than the audio needs
     if (pwm_audio_free_words() < PWM_AUDIO_CHUNK) return;
@@ -546,7 +575,7 @@ static void I_Pico_UpdateSound(void)
                 }
             }
         }
-#if PICODOOM_LCD
+#if PICODOOM_LCD && PICODOOM_SOUND == 2
         pwm_audio_write_buffer(buffer);
 #endif
         pwm_audio_give_buffer(buffer);
@@ -559,6 +588,9 @@ static void I_Pico_ShutdownSound(void)
     {
         return;
     }
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    pcspeaker_stop();
+#endif
     sound_initialized = false;
 }
 
@@ -568,7 +600,9 @@ static boolean I_Pico_InitSound(boolean _use_sfx_prefix)
     use_sfx_prefix = _use_sfx_prefix;
 
     // todo this will likely need adjustment - maybe with IRQs/double buffer & pull from audio we can make it quite small
-#if PICODOOM_LCD
+#if PICODOOM_LCD && PICODOOM_SOUND == 1
+    pcspeaker_init();
+#elif PICODOOM_LCD
     pwm_audio_buffer_init();
     pwm_audio_buffer.format = &producer_format;
     pwm_audio_init();

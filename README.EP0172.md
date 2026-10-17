@@ -108,8 +108,9 @@ Pass these to `cmake`:
 | `PICODOOM_JOY_INVERT_X` / `_Y` | `1` / `1` | reverse an axis |
 | `PICODOOM_JOY_SWAP_XY` | `0` | exchange the two axes (if the stick is cross-wired) |
 | `PICODOOM_JOY_DEBUG` | `0` | print joystick/button changes on the serial console |
-| `PICODOOM_SFX` | `1` | sound effects through the buzzer |
-| `PICODOOM_MUSIC` | `0` | OPL music through the buzzer (expensive; see *Sound*) |
+| `PICODOOM_SOUND` | `1` | `1` PC speaker effects on the buzzer, `2` sampled audio on GP22, `0` silent |
+| `PICODOOM_MUSIC` | `0` | OPL music, only used when `PICODOOM_SOUND=2` |
+| `DOOM1_WAD` | `~/.local/share/chocolate-doom/doom1.wad` | where to read the PC speaker effects from |
 
 ## How it works
 
@@ -134,24 +135,74 @@ once and frames stream back to back with no per-frame command traffic.
 
 ### Sound
 
-Sound effects (and optionally music) come out of the **buzzer on GP13** instead
-of the I2S DAC, which the VGA build uses. `src/pico/i_picosound.c` mixes as
-before, then downmixes to mono, converts each sample to a 10-bit PWM duty value
-and writes those into a ring buffer. One DMA channel streams the ring into the
-PWM slice's compare register, paced by DMA timer 0 at 49.7kHz, and the read
-address wraps inside the ring so the stream never stops. The PWM carrier is
-`clk_sys / 1024`, about 264kHz, so the buzzer only sees the audio band.
+There are three sound modes, chosen with `PICODOOM_SOUND`:
 
-A piezo buzzer is loudest around 2-4kHz with almost no bass, so expect thin,
-buzzy sound rather than hi-fi. Effects are recognisable; music loses its bass
-and sounds like a tinny radio. Music is also the expensive part, because the OPL
-emulator runs for every sample, so `PICODOOM_MUSIC` is off by default. Turn it
-on and watch the frame rate.
+| `PICODOOM_SOUND` | What it does | Needs |
+|---|---|---|
+| `1` (default) | **Doom's PC speaker effects on the GP13 buzzer.** One tone at a time, exactly the kind of sound a beeper was made for. No music | nothing |
+| `2` | Sampled audio (effects, and music if `PICODOOM_MUSIC=1`) through a PWM output | the RC filter below and a real speaker |
+| `0` | Silent | nothing |
 
-The pico_audio buffer pool is deliberately *not* used: its `take_audio_buffer()`
-needs a connection with a producer pool, and setting one up just to hand buffers
-back to ourselves cost more RAM and code than a single static buffer plus an
-atomic "one core is mixing" flag.
+**Why not sampled audio on the buzzer?** A small passive piezo is loud only near
+its resonance, usually 2-4kHz, and almost deaf below about 800Hz. Doom's sampled
+sounds and all of its music have most of their energy below that, so what comes
+out is the transients and hiss: a squeak. Filtering cannot add back the low
+frequencies the buzzer cannot produce. The PC speaker effects were written for
+exactly this kind of output, so they sound right on it.
+
+#### Mode 1: PC speaker effects
+
+The 1993 DOS Doom shipped a second set of effects for machines with only a PC
+speaker. Each is a list of tone numbers, one per 1/140 second, where 0 is
+silence. They live in the WAD as `DP<name>` lumps next to the sampled
+`DS<name>` ones.
+
+The WAD that is flashed to the board (`doom1.whx`) has them stripped out by
+`whd_gen`, so they are read from the original shareware `DOOM1.WAD` **at build
+time** and compiled into the firmware as a small table (about 2.4KB of tones).
+
+- Get the shareware WAD (freely redistributable) and put it at
+  `~/.local/share/chocolate-doom/doom1.wad`, or point the build at it with
+  `-DDOOM1_WAD=<path>`.
+- `tools/extract_pcspeaker.py` reads it and writes `pcspeaker_sfx.h` into the
+  build directory. The build prints what it found, for example:
+  `49 PC speaker effects, 2433 tone bytes`.
+- If the WAD is missing the build still works and prints a warning, but the
+  buzzer stays silent.
+- Tone numbers index the same PIT divisor table the DOS code used, and a 140Hz
+  timer interrupt steps to the next tone. Everything the interrupt touches is in
+  RAM, so a sound cannot fault while a save game is writing to flash.
+- One effect plays at a time and a new one replaces it, as on DOS.
+- The effects volume in Options changes the PWM duty, so it is not just on or
+  off.
+
+Only the tone table is generated; nothing extra is flashed to the board, and
+`doom1.whx` is unchanged.
+
+#### Mode 2: sampled audio through an RC filter
+
+For a real speaker, the PWM output goes on **GP22** (PWM slice 3, deliberately
+different from the buzzer's slice 6 so the two cannot interfere). Build the
+filter:
+
+```
+GP22 ─ 1k ─┬─ 10k ─┬─ 1µF ─┬─ 10k ─┬──► line in (tip)
+         10nF     1nF     10k    4.7k
+           │       │    (to GND)  │
+          GND     GND             GND
+```
+
+- Two RC stages, each cutting off at about 16kHz, remove the 264kHz PWM carrier.
+- The 1µF capacitor blocks the DC (the signal sits at half of 3.3V).
+- The 10k/4.7k divider brings it down to roughly line level. Drop the divider and
+  turn the speaker down instead if you prefer.
+- `PICODOOM_MUSIC=1` also plays the OPL music, which costs real processing time;
+  watch the frame rate.
+
+The mixer is unchanged. The output downmixes to mono, converts each sample to a
+10-bit PWM duty value and writes them into a ring buffer. One DMA channel
+streams the ring into the PWM slice's compare register, paced by DMA timer 0 at
+49.7kHz, and the read address wraps inside the ring so the stream never stops.
 
 ### Three things that are easy to get wrong
 
@@ -200,8 +251,10 @@ atomic "one core is mixing" flag.
 
 ## Known limitations
 
-* No sound. The buzzer is on GP13 and the I2S audio path (which would claim
-  GP26/GP27, the joystick pins) is disabled in this build.
+* No music in PC speaker mode. The buzzer plays one tone at a time, so effects
+  and music cannot sound together. A single-note beeper arrangement of the music
+  would be possible later.
+* Sound effects in PC speaker mode are monophonic, as they were on DOS.
 * No tearing control. The panel's sync/tearing pin is not wired, so a frame may
   be torn when the push rate and the game's frame rate differ.
 * Touch only reports taps; there is no pointer, so the menu is driven with the

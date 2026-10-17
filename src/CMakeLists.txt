@@ -669,7 +669,7 @@ if (PICO_SDK)
                 $<$<BOOL:${PICODOOM_LCD_SPI_MHZ}>:LCD_MHZ=${PICODOOM_LCD_SPI_MHZ}>
                 $<$<BOOL:${PICODOOM_LCD_TEST_PATTERN}>:LCD_TEST_PATTERN=${PICODOOM_LCD_TEST_PATTERN}>
                 $<$<BOOL:${PICODOOM_LCD_HEARTBEAT}>:LCD_HEARTBEAT=1>
-                $<$<BOOL:${PICODOOM_SFX}>:PICODOOM_SFX=${PICODOOM_SFX}>
+                $<$<BOOL:${PICODOOM_SOUND}>:PICODOOM_SOUND=${PICODOOM_SOUND}>
                 $<$<BOOL:${PICODOOM_MUSIC}>:PICODOOM_MUSIC=${PICODOOM_MUSIC}>
                 $<$<BOOL:${PICODOOM_JOY_INVERT_X}>:EP0172_JOY_INVERT_X=1>
                 $<$<BOOL:${PICODOOM_JOY_INVERT_Y}>:EP0172_JOY_INVERT_Y=1>
@@ -678,6 +678,33 @@ if (PICO_SDK)
                 $<$<BOOL:${PICODOOM_JOY_DEBUG}>:EP0172_JOY_DEBUG=1>
         )
         target_link_libraries(doom_tiny_ep0172 PRIVATE tiny_settings)
+
+        # PC speaker sound effects are read from the original shareware
+        # DOOM1.WAD at build time, because the WAD that is flashed to the board
+        # has them stripped out by whd_gen. Override with -DDOOM1_WAD=<path>.
+        if (NOT DOOM1_WAD)
+            set(DOOM1_WAD "$ENV{HOME}/.local/share/chocolate-doom/doom1.wad")
+        endif()
+        set(EP0172_PCS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/pcspeaker_sfx.h)
+        if (EXISTS ${DOOM1_WAD})
+            add_custom_command(OUTPUT ${EP0172_PCS_HEADER}
+                    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_pcspeaker.py
+                            ${DOOM1_WAD} ${EP0172_PCS_HEADER}
+                    DEPENDS ${DOOM1_WAD} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_pcspeaker.py
+                    COMMENT "Extracting PC speaker sound effects from DOOM1.WAD"
+                    VERBATIM)
+        else()
+            add_custom_command(OUTPUT ${EP0172_PCS_HEADER}
+                    COMMAND ${CMAKE_COMMAND} -E echo
+                            "WARNING: ${DOOM1_WAD} not found - PC speaker sound effects will be silent. See README.EP0172.md"
+                    COMMAND ${CMAKE_COMMAND} -E copy
+                            ${CMAKE_CURRENT_SOURCE_DIR}/pico/pcspeaker_sfx_empty.h ${EP0172_PCS_HEADER}
+                    COMMENT "PC speaker effects: no DOOM1.WAD, using an empty table"
+                    VERBATIM)
+        endif()
+        add_custom_target(ep0172_pcspeaker_header DEPENDS ${EP0172_PCS_HEADER})
+        add_dependencies(doom_tiny_ep0172 ep0172_pcspeaker_header)
+        target_include_directories(doom_tiny_ep0172 PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
         # The WAD is flashed to a fixed address, so fail loudly if the firmware
         # ever grows into it instead of dying at boot with "No WXD".

@@ -15,6 +15,8 @@ if (PICO_ON_DEVICE)
             ${CMAKE_CURRENT_LIST_DIR}/blit.S
             ${CMAKE_CURRENT_LIST_DIR}/picoflash.c
             ${CMAKE_CURRENT_LIST_DIR}/lcd_st7796.c
+            ${CMAKE_CURRENT_LIST_DIR}/fault_report.c
+            ${CMAKE_CURRENT_LIST_DIR}/i_pcspeaker.c
             )
     # the LCD driver is only compiled in when a target defines PICODOOM_LCD
     target_link_libraries(common_pico INTERFACE hardware_spi hardware_dma hardware_adc hardware_pwm)

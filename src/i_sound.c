@@ -24,12 +24,12 @@
 #endif
 
 #if PICODOOM_LCD
-// Sound effects and OPL music can be switched off independently. Music is the
-// expensive part (the OPL emulator runs for every sample), so it is off by
-// default; effects alone cost a fraction of the processing time.
-#ifndef PICODOOM_SFX
-#define PICODOOM_SFX 1
+// Sound output mode; see PICODOOM_SOUND in src/pico/i_picosound.h
+#ifndef PICODOOM_SOUND
+#define PICODOOM_SOUND 1
 #endif
+// Only used when PICODOOM_SOUND == 2 (sampled audio). Music is the expensive
+// part on both flash and processing time, so it is off by default.
 #ifndef PICODOOM_MUSIC
 #define PICODOOM_MUSIC 0
 #endif
@@ -264,12 +264,17 @@ void I_InitSound(boolean use_sfx_prefix)
 
     nosound = M_CheckParm("-nosound") > 0;
 #if PICODOOM_LCD
-    // The EP-0172's buzzer (GP13) is driven by a PWM audio output instead of
-    // I2S, which is why this is not forced off any more. Music is the expensive
-    // part on both flash and CPU, so it can be switched off on its own.
-    if (!PICODOOM_SFX) nosfx = true;
+    // The EP-0172's buzzer (GP13) plays Doom's PC speaker effects, or the PWM
+    // output can drive a real speaker through an RC filter. See PICODOOM_SOUND
+    // in src/pico/i_picosound.h.
+#if PICODOOM_SOUND == 0
+    nosound = true;
+#elif PICODOOM_SOUND == 1
+    // the buzzer plays one tone at a time, so there is no music to mix
+    nomusic = true;
+#else
     if (!PICODOOM_MUSIC) nomusic = true;
-    if (nosfx && nomusic) nosound = true;
+#endif
 #endif
 
     //!

@@ -34,6 +34,17 @@ typedef struct audio_buffer audio_buffer_t;
 #define NUM_SOUND_CHANNELS 8
 #endif
 
+// How sound is produced on the EP-0172:
+//   0 = none at all
+//   1 = Doom's PC speaker effects on the GP13 buzzer (default). One tone at a
+//       time, which is all a passive buzzer can do, so no music.
+//   2 = sampled audio (effects and optionally OPL music) through the PWM
+//       output. Needs the RC filter on the output pin and a real speaker,
+//       because a buzzer cannot reproduce it.
+#ifndef PICODOOM_SOUND
+#define PICODOOM_SOUND 1
+#endif
+
 void I_PicoSoundSetMusicGenerator(void (*generator)(audio_buffer_t *buffer));
 bool I_PicoSoundIsInitialized(void);
 void I_PicoSoundFade(bool in);
