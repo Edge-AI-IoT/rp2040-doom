@@ -37,6 +37,16 @@
 #ifndef PCSPEAKER_PIN
 #define PCSPEAKER_PIN 13
 #endif
+// Maximum PWM duty, as a percentage of the period (50% is a plain square wave,
+// the loudest and the worst for the supply). Driving the buzzer disturbs the
+// panel on this board: a lower duty cuts the average current and gives the coil
+// less time to ramp up before switching off, so the spike is smaller too. The
+// effects volume still works below this ceiling. Override from CMake with
+// -DPICODOOM_BUZZER_MAX_DUTY=<0..50>.
+#ifndef PICODOOM_BUZZER_MAX_DUTY
+#define PICODOOM_BUZZER_MAX_DUTY 25
+#endif
+
 // the DOS code ticked at 140Hz
 #define PCSPEAKER_TICK_US (1000000 / 140)
 // longest effect in DOOM1.WAD is 146 tones; leave room to spare
@@ -92,9 +102,11 @@ static void __not_in_flash_func(pcspeaker_set_tone)(uint16_t divisor) {
     if (top < 2) top = 2;
     if (top > 65535) top = 65535;
     pwm_set_wrap(pcspeaker_slice, (uint16_t) (top - 1));
-    // volume as duty cycle, so it is not just on or off
-    pwm_set_chan_level(pcspeaker_slice, pcspeaker_chan,
-                       (uint16_t) ((top / 2) * (uint32_t) pcspeaker_volume / 127));
+    // volume as duty cycle, so it is not just on or off, capped at the ceiling
+    uint32_t duty = (uint32_t) (top / 2) * pcspeaker_volume / 127;
+    uint32_t cap = (uint32_t) top * PICODOOM_BUZZER_MAX_DUTY / 100;
+    if (duty > cap) duty = cap;
+    pwm_set_chan_level(pcspeaker_slice, pcspeaker_chan, (uint16_t) duty);
 }
 
 static void __not_in_flash_func(pcspeaker_tick)(void) {
