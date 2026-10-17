@@ -42,6 +42,8 @@
 #include "m_argv.h"
 #if PICO_RP2350
 #include "hardware/structs/qmi.h"
+#include "hardware/regs/powman.h"
+#include "hardware/structs/watchdog.h"
 #endif
 //
 // D_DoomMain()
@@ -50,6 +52,7 @@
 //
 
 void D_DoomMain (void);
+
 
 #if PICO_ON_DEVICE
 #include "pico/binary_info.h"
@@ -102,6 +105,26 @@ int main(int argc, char **argv)
 #endif
 #if LIB_PICO_STDIO
     stdio_init_all();
+#endif
+#if PICODOOM_LCD
+    {
+        // Why did the chip last reset? The panel coming back with the wrong
+        // registers (inverted colours, then black) would be explained by the
+        // board resetting, for example on a brown-out, so report it.
+        uint32_t cr = *(volatile uint32_t *) (POWMAN_BASE + POWMAN_CHIP_RESET_OFFSET);
+        // The watchdog scratch registers live in the always-on domain and
+        // survive a reset, so they make a reliable boot counter.
+        if (watchdog_hw->scratch[7] == 0xffffffffu) watchdog_hw->scratch[7] = 0;
+        printf("boot #%u\n", (unsigned) ++watchdog_hw->scratch[7]);
+        printf("reset reason: 0x%08x%s%s%s%s%s%s%s\n", (unsigned) cr,
+               (cr & POWMAN_CHIP_RESET_HAD_POR_BITS) ? " POR" : "",
+               (cr & POWMAN_CHIP_RESET_HAD_BOR_BITS) ? " BROWNOUT" : "",
+               (cr & POWMAN_CHIP_RESET_HAD_RUN_LOW_BITS) ? " RUN_LOW" : "",
+               (cr & POWMAN_CHIP_RESET_HAD_GLITCH_DETECT_BITS) ? " GLITCH" : "",
+               (cr & POWMAN_CHIP_RESET_HAD_WATCHDOG_RESET_SWCORE_BITS) ? " WATCHDOG" : "",
+               (cr & POWMAN_CHIP_RESET_HAD_DP_RESET_REQ_BITS) ? " DEBUGGER" : "",
+               (cr & POWMAN_CHIP_RESET_HAD_RESCUE_BITS) ? " RESCUE" : "");
+    }
 #endif
 #if PICO_BUILD
     I_Init();

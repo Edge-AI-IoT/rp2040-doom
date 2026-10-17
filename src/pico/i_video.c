@@ -52,6 +52,7 @@
 #if PICODOOM_LCD
 #include "lcd_st7796.h"
 #include "hardware/irq.h"
+#include "hardware/clocks.h"
 #else
 #include "pico/scanvideo.h"
 #include "pico/scanvideo/composable_scanline.h"
@@ -1216,8 +1217,13 @@ static void __not_in_flash_func(lcd_start_frame)(void) {
     lcd_frame_count++;
 #if LCD_HEARTBEAT
     if ((lcd_frame_count % 60) == 0) {
-        printf("lcd: frame %u fb %u vt %u\n",
-               (unsigned) lcd_frame_count, (unsigned) display_frame_index, (unsigned) display_video_type);
+        // the clocks are included because a slow display with an inaccessible
+        // debug port looks like the chip being in a marginal state: if clk_sys
+        // or clk_peri have dropped, everything would slow down together
+        printf("lcd: frame %u fb %u vt %u clk_sys %u clk_peri %u spi %u\n",
+               (unsigned) lcd_frame_count, (unsigned) display_frame_index, (unsigned) display_video_type,
+               (unsigned) clock_get_hz(clk_sys), (unsigned) clock_get_hz(clk_peri),
+               (unsigned) lcd_get_baudrate());
     }
 #endif
     lcd_next_line = 0;

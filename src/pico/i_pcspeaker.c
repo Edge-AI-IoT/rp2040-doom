@@ -119,6 +119,11 @@ void pcspeaker_init(void) {
 
     irq_set_exclusive_handler(PCSPEAKER_IRQ, pcspeaker_tick);
     irq_set_enabled(PCSPEAKER_IRQ, true);
+    // Using a raw alarm rather than the SDK's alarm pool means enabling the
+    // interrupt in the timer itself as well as in the NVIC, otherwise the alarm
+    // fires but nothing ever runs.
+    timer_hw->intr = 1u << PCSPEAKER_ALARM; // clear any stale flag
+    hw_set_bits(&timer_hw->inte, 1u << PCSPEAKER_ALARM);
 
     pcspeaker_inited = true;
 }

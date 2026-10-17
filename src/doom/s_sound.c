@@ -90,7 +90,17 @@ static channel_t *channels;
 // Maximum volume of a sound effect.
 // Internal default is max out of 0-15.
 
+#if PICODOOM_LCD
+// Start silent. The buzzer is a beeper and a matter of taste, so the effects
+// volume in Options is what turns it on. Override the default with
+// -DPICODOOM_SFX_VOLUME=<0..15>.
+#ifndef PICODOOM_SFX_VOLUME
+#define PICODOOM_SFX_VOLUME 0
+#endif
+int sfxVolume = PICODOOM_SFX_VOLUME;
+#else
 int sfxVolume = 8;
+#endif
 
 // Maximum volume of music.
 
