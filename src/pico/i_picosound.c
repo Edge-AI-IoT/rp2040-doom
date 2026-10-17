@@ -602,7 +602,7 @@ static boolean I_Pico_InitSound(boolean _use_sfx_prefix)
     // todo this will likely need adjustment - maybe with IRQs/double buffer & pull from audio we can make it quite small
 #if PICODOOM_LCD && PICODOOM_SOUND == 1
     pcspeaker_init();
-#elif PICODOOM_LCD
+#elif PICODOOM_LCD && PICODOOM_SOUND == 2
     pwm_audio_buffer_init();
     pwm_audio_buffer.format = &producer_format;
     pwm_audio_init();

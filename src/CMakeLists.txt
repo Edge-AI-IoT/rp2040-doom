@@ -669,9 +669,7 @@ if (PICO_SDK)
                 $<$<BOOL:${PICODOOM_LCD_SPI_MHZ}>:LCD_MHZ=${PICODOOM_LCD_SPI_MHZ}>
                 $<$<BOOL:${PICODOOM_LCD_TEST_PATTERN}>:LCD_TEST_PATTERN=${PICODOOM_LCD_TEST_PATTERN}>
                 $<$<BOOL:${PICODOOM_LCD_HEARTBEAT}>:LCD_HEARTBEAT=1>
-                $<$<BOOL:${PICODOOM_SOUND}>:PICODOOM_SOUND=${PICODOOM_SOUND}>
-                $<$<BOOL:${PICODOOM_SFX_VOLUME}>:PICODOOM_SFX_VOLUME=${PICODOOM_SFX_VOLUME}>
-                $<$<BOOL:${PICODOOM_MUSIC}>:PICODOOM_MUSIC=${PICODOOM_MUSIC}>
+
                 $<$<BOOL:${PICODOOM_JOY_INVERT_X}>:EP0172_JOY_INVERT_X=1>
                 $<$<BOOL:${PICODOOM_JOY_INVERT_Y}>:EP0172_JOY_INVERT_Y=1>
                 $<$<BOOL:${PICODOOM_JOY_SWAP_XY}>:EP0172_JOY_SWAP_XY=1>
@@ -679,6 +677,16 @@ if (PICO_SDK)
                 $<$<BOOL:${PICODOOM_JOY_DEBUG}>:EP0172_JOY_DEBUG=1>
         )
         target_link_libraries(doom_tiny_ep0172 PRIVATE tiny_settings)
+
+        # Numeric options where 0 is a meaningful value, so they cannot use the
+        # $<BOOL:> generator expression above (which treats 0 as "unset").
+        foreach (opt PICODOOM_SOUND PICODOOM_SFX_VOLUME PICODOOM_MUSIC
+                     PICODOOM_JOY_DEADZONE PICODOOM_JOY_INVERT_X PICODOOM_JOY_INVERT_Y
+                     PICODOOM_JOY_SWAP_XY PICODOOM_JOY_DEBUG)
+            if (DEFINED ${opt})
+                target_compile_definitions(doom_tiny_ep0172 PRIVATE ${opt}=${${opt}})
+            endif()
+        endforeach()
 
         # PC speaker sound effects are read from the original shareware
         # DOOM1.WAD at build time, because the WAD that is flashed to the board
