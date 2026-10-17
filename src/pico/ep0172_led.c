@@ -93,11 +93,12 @@ void ep0172_led_update(void) {
     // is clearly visible.
     uint8_t r = level(p->damagecount, 8);
 
-    // picking something up: green, fading with bonuscount
-    uint8_t g = level(p->bonuscount, 8);
+    // picking something up: green, fading with bonuscount. Half brightness: the
+    // LED points at the player, so it does not need to be bright.
+    uint8_t g = (uint8_t) (level(p->bonuscount, 8) / 2);
 
     // muzzle flash: white, and it wins over the other two
-    uint8_t w = firing ? 110 : 0;
+    uint8_t w = firing ? 60 : 0;
 
     if (w) {
         led_write(led_grb(w, w, w));
