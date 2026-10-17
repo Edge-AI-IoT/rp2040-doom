@@ -744,6 +744,11 @@ if (PICO_SDK)
                     COMMENT "Building combined EP-0172 image (firmware + WAD)"
                     VERBATIM)
             add_custom_target(doom_tiny_ep0172_flash_uf2 ALL DEPENDS ${EP0172_FULL_UF2})
+            # also regenerate it whenever the firmware is relinked, so building
+            # just the .elf cannot leave a stale combined image behind
+            add_custom_command(TARGET doom_tiny_ep0172 POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E echo "combined image: build it with 'make doom_tiny_ep0172_flash_uf2'"
+                    COMMENT "Reminder: the combined firmware+WAD UF2 is a separate target")
         endif()
     endif()
 

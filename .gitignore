@@ -57,3 +57,6 @@ GTAGS
 *.wad
 *.whd
 /cmake-*/
+build-*/
+tools/*/build/
+libs/

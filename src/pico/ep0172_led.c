@@ -10,6 +10,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 
+// Compiled in for every RP2xxx build, but only does anything when a target asks
+// for it. Off by default: it is a nice extra, not part of the port.
+#include "pico.h"
+#ifndef PICODOOM_RGB_LED
+#define PICODOOM_RGB_LED 0
+#endif
+#if PICODOOM_LCD && PICODOOM_RGB_LED
+
 #include <stdio.h>
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
@@ -61,13 +69,13 @@ static void led_write(uint32_t grb) {
 void ep0172_led_init(void) {
     if (led_ready) return;
 
-    led_pio = pio0;
-    if (!pio_can_add_program(led_pio, &ws2812_program)) {
-        printf("led: no PIO room for the WS2812 program\n");
+    // claim whatever PIO and state machine are free, so this cannot clash with
+    // the wireless driver (which also needs a PIO)
+    uint offset;
+    if (!pio_claim_free_sm_and_add_program(&ws2812_program, &led_pio, &led_sm, &offset)) {
+        printf("led: no free PIO state machine for the WS2812 program\n");
         return;
     }
-    uint offset = pio_add_program(led_pio, &ws2812_program);
-    pio_sm_claim(led_pio, led_sm);
 
     pio_sm_config c = ws2812_program_get_default_config(offset);
     sm_config_set_sideset_pins(&c, LED_PIN);
@@ -145,3 +153,5 @@ void ep0172_led_update(void) {
         led_write(led_grb(r, g, 0));
     }
 }
+
+#endif // PICODOOM_LCD && PICODOOM_RGB_LED

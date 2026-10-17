@@ -102,10 +102,11 @@ static void __not_in_flash_func(pcspeaker_set_tone)(uint16_t divisor) {
     if (top < 2) top = 2;
     if (top > 65535) top = 65535;
     pwm_set_wrap(pcspeaker_slice, (uint16_t) (top - 1));
-    // volume as duty cycle, so it is not just on or off, capped at the ceiling
-    uint32_t duty = (uint32_t) (top / 2) * pcspeaker_volume / 127;
-    uint32_t cap = (uint32_t) top * PICODOOM_BUZZER_MAX_DUTY / 100;
-    if (duty > cap) duty = cap;
+    // Volume sets the duty directly, scaled by the ceiling rather than clipped
+    // by it, so even a quiet setting is a fraction of the ceiling. That matters
+    // here because the buzzer disturbs the panel: the lower the duty, the
+    // smaller the current spike and the less the coil ramps before switch-off.
+    uint32_t duty = (uint32_t) top * PICODOOM_BUZZER_MAX_DUTY * pcspeaker_volume / (100u * 127u);
     pwm_set_chan_level(pcspeaker_slice, pcspeaker_chan, (uint16_t) duty);
 }
 

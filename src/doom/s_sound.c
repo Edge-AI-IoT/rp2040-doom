@@ -95,7 +95,7 @@ static channel_t *channels;
 // volume in Options is what turns it on. Override the default with
 // -DPICODOOM_SFX_VOLUME=<0..15>.
 #ifndef PICODOOM_SFX_VOLUME
-#define PICODOOM_SFX_VOLUME 0
+#define PICODOOM_SFX_VOLUME 1
 #endif
 int sfxVolume = PICODOOM_SFX_VOLUME;
 #else
