@@ -655,14 +655,22 @@ if (PICO_SDK)
     # 52Pi EP-0172 "Pico Breadboard Kit Plus" with a Pico 2 W: the game output
     # goes to the onboard 480x320 ST7796S SPI panel instead of VGA.
     if (PICO_ON_DEVICE)
+        # Where the compressed WAD is flashed. 0x10040000 is the upstream value,
+        # but the LCD build is bigger (display driver plus PWM audio), so start
+        # at 512K and leave plenty of room to grow. Must match the address used
+        # when flashing doom1.whx.
+        set(EP0172_WAD_ADDR 0x10080000)
+
         add_doom_tiny(_ep0172 render_newhope)
         target_compile_definitions(doom_tiny_ep0172 PRIVATE
-                TINY_WAD_ADDR=0x10040000
+                TINY_WAD_ADDR=${EP0172_WAD_ADDR}
                 $<$<BOOL:${PICODOOM_LCD_SCALE}>:LCD_SCALE=${PICODOOM_LCD_SCALE}>
                 $<$<BOOL:${PICODOOM_LCD_MADCTL}>:LCD_MADCTL=${PICODOOM_LCD_MADCTL}>
                 $<$<BOOL:${PICODOOM_LCD_SPI_MHZ}>:LCD_MHZ=${PICODOOM_LCD_SPI_MHZ}>
                 $<$<BOOL:${PICODOOM_LCD_TEST_PATTERN}>:LCD_TEST_PATTERN=${PICODOOM_LCD_TEST_PATTERN}>
                 $<$<BOOL:${PICODOOM_LCD_HEARTBEAT}>:LCD_HEARTBEAT=1>
+                $<$<BOOL:${PICODOOM_SFX}>:PICODOOM_SFX=${PICODOOM_SFX}>
+                $<$<BOOL:${PICODOOM_MUSIC}>:PICODOOM_MUSIC=${PICODOOM_MUSIC}>
                 $<$<BOOL:${PICODOOM_JOY_INVERT_X}>:EP0172_JOY_INVERT_X=1>
                 $<$<BOOL:${PICODOOM_JOY_INVERT_Y}>:EP0172_JOY_INVERT_Y=1>
                 $<$<BOOL:${PICODOOM_JOY_SWAP_XY}>:EP0172_JOY_SWAP_XY=1>
@@ -670,6 +678,15 @@ if (PICO_SDK)
                 $<$<BOOL:${PICODOOM_JOY_DEBUG}>:EP0172_JOY_DEBUG=1>
         )
         target_link_libraries(doom_tiny_ep0172 PRIVATE tiny_settings)
+
+        # The WAD is flashed to a fixed address, so fail loudly if the firmware
+        # ever grows into it instead of dying at boot with "No WXD".
+        add_custom_command(TARGET doom_tiny_ep0172 POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E env NM=${CMAKE_NM}
+                        sh ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_flash_fit.sh
+                        $<TARGET_FILE:doom_tiny_ep0172> ${EP0172_WAD_ADDR}
+                COMMENT "Checking the firmware fits before the WAD"
+                VERBATIM)
 
         # One-shot flash image: the firmware plus the compressed shareware WAD
         # that has to sit at TINY_WAD_ADDR. A UF2 is just a list of addressed
@@ -679,7 +696,7 @@ if (PICO_SDK)
             set(EP0172_FULL_UF2 ${CMAKE_CURRENT_BINARY_DIR}/doom_tiny_ep0172_full.uf2)
             add_custom_command(OUTPUT ${EP0172_FULL_UF2}
                     COMMAND $<TARGET_FILE:picotool> uf2 convert -t bin ${EP0172_WHX}
-                            ${CMAKE_CURRENT_BINARY_DIR}/doom1_whx.uf2 --offset 0x10040000
+                            ${CMAKE_CURRENT_BINARY_DIR}/doom1_whx.uf2 --offset ${EP0172_WAD_ADDR}
                     COMMAND sh -c "cat ${CMAKE_CURRENT_BINARY_DIR}/doom_tiny_ep0172.uf2 ${CMAKE_CURRENT_BINARY_DIR}/doom1_whx.uf2 > ${EP0172_FULL_UF2}"
                     DEPENDS doom_tiny_ep0172 ${EP0172_WHX}
                     COMMENT "Building combined EP-0172 image (firmware + WAD)"

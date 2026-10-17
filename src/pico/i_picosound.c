@@ -35,6 +35,11 @@
 #include "pico/audio_i2s.h"
 #include "pico/binary_info.h"
 #include "hardware/gpio.h"
+#if PICODOOM_LCD
+#include "hardware/clocks.h"
+#include "hardware/dma.h"
+#include "hardware/pwm.h"
+#endif
 
 #define ADPCM_BLOCK_SIZE 128
 #define ADPCM_SAMPLES_PER_BLOCK_SIZE 249
@@ -66,6 +71,140 @@ struct channel_s
 };
 
 static struct audio_buffer_pool *producer_pool;
+
+#if PICODOOM_LCD
+// ======================= PWM audio output (EP-0172 buzzer) ==================
+//
+// The mixer below produces interleaved stereo S16. This output downmixes it to
+// mono, turns each sample into a 10-bit PWM duty value and writes those into a
+// ring buffer. One DMA channel streams the ring into the PWM slice's compare
+// register, paced by DMA timer 0 at the sample rate, and the read address wraps
+// inside the ring so the stream never stops. The PWM carrier is clk_sys / 1024,
+// about 264kHz, so the buzzer only ever sees the audio band.
+//
+// A piezo buzzer is loudest around 2-4kHz and has almost no bass, so expect
+// thin, buzzy sound rather than hi-fi.
+
+#define PWM_AUDIO_PIN 13
+#define PWM_AUDIO_BITS 10
+#define PWM_AUDIO_WRAP ((1u << PWM_AUDIO_BITS) - 1u)
+#define PWM_AUDIO_SILENCE (1u << (PWM_AUDIO_BITS - 1u))
+// one chunk is one mixer buffer; the ring holds several, giving about 80ms of
+// slack if the game loop is late
+#define PWM_AUDIO_CHUNK 1024
+#define PWM_AUDIO_RING_BITS 12
+#define PWM_AUDIO_RING (1u << PWM_AUDIO_RING_BITS)
+
+static uint32_t __aligned(4) pwm_audio_ring[PWM_AUDIO_RING];
+static uint32_t pwm_audio_write;      // next ring word the mixer will fill
+static int pwm_audio_dma_chan = -1;
+static uint pwm_audio_slice;
+static bool pwm_audio_started;
+
+static inline uint32_t pwm_audio_duty(int32_t sample) {
+    // -32768..32767 -> 0..1023, in the high half of the compare register (the
+    // buzzer is on channel B of the slice)
+    int32_t v = (sample >> 6) + (int32_t) PWM_AUDIO_SILENCE;
+    if (v < 0) v = 0;
+    if (v > (int32_t) PWM_AUDIO_WRAP) v = (int32_t) PWM_AUDIO_WRAP;
+    return (uint32_t) v << 16;
+}
+
+// how much room the ring has ahead of the DMA's read position
+static uint32_t pwm_audio_free_words(void) {
+    if (!pwm_audio_started) return 0;
+    uint32_t play = (uint32_t) (dma_channel_hw_addr(pwm_audio_dma_chan)->read_addr -
+                                (uint32_t) pwm_audio_ring) >> 2;
+    return (play + PWM_AUDIO_RING - pwm_audio_write) & (PWM_AUDIO_RING - 1);
+}
+
+static void pwm_audio_write_buffer(const audio_buffer_t *buffer) {
+    const int16_t *samples = (const int16_t *) buffer->buffer->bytes;
+    uint32_t count = buffer->sample_count;
+    if (count > buffer->max_sample_count) count = buffer->max_sample_count;
+    for (uint32_t i = 0; i < count; i++) {
+        // the mixer writes left then right
+        int32_t mono = ((int32_t) samples[2 * i] + (int32_t) samples[2 * i + 1]) / 2;
+        pwm_audio_ring[pwm_audio_write] = pwm_audio_duty(mono);
+        pwm_audio_write = (pwm_audio_write + 1) & (PWM_AUDIO_RING - 1);
+    }
+    // the transfer counter is 32 bit and would run out after about a day
+    if (dma_channel_hw_addr(pwm_audio_dma_chan)->transfer_count < 0x40000000u) {
+        dma_channel_set_trans_count(pwm_audio_dma_chan, 0xffffffffu, false);
+    }
+}
+
+static void pwm_audio_init(void) {
+    for (uint i = 0; i < PWM_AUDIO_RING; i++) pwm_audio_ring[i] = pwm_audio_duty(0);
+
+    gpio_set_function(PWM_AUDIO_PIN, GPIO_FUNC_PWM);
+    pwm_audio_slice = pwm_gpio_to_slice_num(PWM_AUDIO_PIN);
+    uint chan = pwm_gpio_to_channel(PWM_AUDIO_PIN);
+
+    pwm_config cfg = pwm_get_default_config();
+    pwm_config_set_clkdiv(&cfg, 1.0f);
+    pwm_config_set_wrap(&cfg, PWM_AUDIO_WRAP);
+    pwm_init(pwm_audio_slice, &cfg, false);
+    pwm_set_chan_level(pwm_audio_slice, chan, PWM_AUDIO_SILENCE);
+
+    pwm_audio_dma_chan = dma_claim_unused_channel(false);
+    if (pwm_audio_dma_chan < 0) return;
+
+    // pace one transfer per sample period
+    uint32_t pace = (uint32_t) (((uint64_t) clock_get_hz(clk_sys) * 256u) / PICO_SOUND_SAMPLE_FREQ);
+    dma_hw->timer[0] = ((pace >> 8) << 16) | ((pace & 0xffu) << 8);
+
+    dma_channel_config c = dma_channel_get_default_config(pwm_audio_dma_chan);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, false);
+    channel_config_set_dreq(&c, DREQ_DMA_TIMER0);
+    channel_config_set_ring(&c, false, PWM_AUDIO_RING_BITS + 2); // wrap the read address
+    dma_channel_configure(pwm_audio_dma_chan, &c,
+                          &pwm_hw->slice[pwm_audio_slice].cc, pwm_audio_ring,
+                          0xffffffffu, false);
+
+    pwm_audio_write = 0;
+    pwm_audio_started = true;
+    dma_channel_start(pwm_audio_dma_chan);
+    pwm_set_enabled(pwm_audio_slice, true);
+}
+
+// No pico_audio pool or connection is needed here: the ring above absorbs the
+// audio, so one static mixer buffer is enough. Only one core may mix into it at
+// a time; if the other core is already mixing we skip this call, which is
+// harmless because the ring holds about 80ms of slack.
+static uint8_t __aligned(4) pwm_audio_bytes[PWM_AUDIO_CHUNK * 4];
+static mem_buffer_t pwm_audio_mem;
+static audio_buffer_t pwm_audio_buffer;
+static volatile bool pwm_audio_mixing;
+
+static void pwm_audio_buffer_init(void) {
+    pwm_audio_mem.size = sizeof(pwm_audio_bytes);
+    pwm_audio_mem.bytes = pwm_audio_bytes;
+    pwm_audio_mem.flags = 0;
+    pwm_audio_buffer.buffer = &pwm_audio_mem;
+    pwm_audio_buffer.format = NULL; // set by I_Pico_InitSound, once producer_format exists
+    pwm_audio_buffer.sample_count = 0;
+    pwm_audio_buffer.max_sample_count = PWM_AUDIO_CHUNK;
+    pwm_audio_buffer.user_data = 0;
+    pwm_audio_buffer.next = NULL;
+}
+
+static audio_buffer_t *pwm_audio_take_buffer(void) {
+    if (__atomic_test_and_set(&pwm_audio_mixing, __ATOMIC_ACQ_REL)) return NULL;
+    pwm_audio_buffer.sample_count = 0;
+    return &pwm_audio_buffer;
+}
+
+static void pwm_audio_give_buffer(audio_buffer_t *buffer) {
+    (void) buffer;
+    __atomic_clear(&pwm_audio_mixing, __ATOMIC_RELEASE);
+}
+#else
+#define pwm_audio_take_buffer() take_audio_buffer(producer_pool, false)
+#define pwm_audio_give_buffer(b) give_audio_buffer(producer_pool, (b))
+#endif // PICODOOM_LCD
 
 static struct audio_format audio_format = {
         .format = AUDIO_BUFFER_FORMAT_PCM_S16,
@@ -330,11 +469,16 @@ static boolean I_Pico_SoundIsPlaying(int channel)
 static void I_Pico_UpdateSound(void)
 {
     if (!sound_initialized) return;
+#if PICODOOM_LCD
+    // only mix when the PWM ring has room for a whole buffer, otherwise we
+    // would run the OPL emulator far more often than the audio needs
+    if (pwm_audio_free_words() < PWM_AUDIO_CHUNK) return;
+#endif
 
     // todo note this is called from D_Main around the game loop, which is fast enough now but may not be.
     //  we can either poll more frequently, or use IRQ but then we have to be careful with threading (both OPL and channels)
     // todo hopefully at least we can run the AI fast enough.
-    audio_buffer_t *buffer = take_audio_buffer(producer_pool, false);
+    audio_buffer_t *buffer = pwm_audio_take_buffer();
     if (buffer) {
         if (music_generator) {
             // todo think about volume; this already has a (<< 3) in it
@@ -402,7 +546,10 @@ static void I_Pico_UpdateSound(void)
                 }
             }
         }
-        give_audio_buffer(producer_pool, buffer);
+#if PICODOOM_LCD
+        pwm_audio_write_buffer(buffer);
+#endif
+        pwm_audio_give_buffer(buffer);
     }
 }
 
@@ -421,6 +568,14 @@ static boolean I_Pico_InitSound(boolean _use_sfx_prefix)
     use_sfx_prefix = _use_sfx_prefix;
 
     // todo this will likely need adjustment - maybe with IRQs/double buffer & pull from audio we can make it quite small
+#if PICODOOM_LCD
+    pwm_audio_buffer_init();
+    pwm_audio_buffer.format = &producer_format;
+    pwm_audio_init();
+    if (!pwm_audio_started) {
+        panic("PicoAudio: unable to start PWM audio.\n");
+    }
+#else
     producer_pool = audio_new_producer_pool(&producer_format, 2, 1024); // todo correct size
 
     struct audio_i2s_config config = {
@@ -446,6 +601,7 @@ static boolean I_Pico_InitSound(boolean _use_sfx_prefix)
     bool ok = audio_i2s_connect_extra(producer_pool, false, 0, 0, NULL);
     assert(ok);
     audio_i2s_set_enabled(true);
+#endif
 
     sound_initialized = true;
     return true;

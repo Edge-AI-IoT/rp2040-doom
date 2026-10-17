@@ -23,6 +23,18 @@
 #include "i_picosound.h"
 #endif
 
+#if PICODOOM_LCD
+// Sound effects and OPL music can be switched off independently. Music is the
+// expensive part (the OPL emulator runs for every sample), so it is off by
+// default; effects alone cost a fraction of the processing time.
+#ifndef PICODOOM_SFX
+#define PICODOOM_SFX 1
+#endif
+#ifndef PICODOOM_MUSIC
+#define PICODOOM_MUSIC 0
+#endif
+#endif
+
 //#include "SDL_mixer.h"
 
 #include "config.h"
@@ -252,9 +264,12 @@ void I_InitSound(boolean use_sfx_prefix)
 
     nosound = M_CheckParm("-nosound") > 0;
 #if PICODOOM_LCD
-    // TODO: the EP-0172 has a buzzer on GP13, but sound is not wired up yet and
-    // the default I2S pins clash with the joystick, so start out silent.
-    nosound = true;
+    // The EP-0172's buzzer (GP13) is driven by a PWM audio output instead of
+    // I2S, which is why this is not forced off any more. Music is the expensive
+    // part on both flash and CPU, so it can be switched off on its own.
+    if (!PICODOOM_SFX) nosfx = true;
+    if (!PICODOOM_MUSIC) nomusic = true;
+    if (nosfx && nomusic) nosound = true;
 #endif
 
     //!

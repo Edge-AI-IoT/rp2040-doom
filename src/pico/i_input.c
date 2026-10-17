@@ -22,6 +22,7 @@
 //#include "SDL_keycode.h"
 #include <doom/sounds.h>
 #include <doom/s_sound.h>
+#include <doom/doomstat.h>
 #include "pico.h"
 #include "doomkeys.h"
 #include "doomtype.h"
@@ -565,13 +566,19 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
 
 // SDL scancodes that are not in the shared enum above
 enum {
+    SDL_SCANCODE_N = 17,
+    SDL_SCANCODE_Y = 28,
     SDL_SCANCODE_RETURN = 40,
     SDL_SCANCODE_ESCAPE = 41,
+    SDL_SCANCODE_BACKSPACE = 42,
     SDL_SCANCODE_RIGHT = 79,
     SDL_SCANCODE_LEFT = 80,
     SDL_SCANCODE_DOWN = 81,
     SDL_SCANCODE_UP = 82,
 };
+
+// defined in doom/m_menu.c; true while a yes/no prompt is waiting for an answer
+extern boolean messageNeedsInput;
 
 enum {
     EP0172_KEY_UP = 1 << 0,
@@ -592,11 +599,51 @@ static const struct {
         {EP0172_KEY_DOWN, SDL_SCANCODE_DOWN},
         {EP0172_KEY_LEFT, SDL_SCANCODE_LEFT},
         {EP0172_KEY_RIGHT, SDL_SCANCODE_RIGHT},
-        {EP0172_KEY_FIRE, SDL_SCANCODE_LCTRL},
-        {EP0172_KEY_USE, SDL_SCANCODE_SPACE},
         {EP0172_KEY_ENTER, SDL_SCANCODE_RETURN},
         {EP0172_KEY_ESCAPE, SDL_SCANCODE_ESCAPE},
 };
+
+// The two buttons send different keys depending on what is on screen. The set
+// is chosen when the button goes down and kept until it is released, so the
+// matching key-ups are always sent even if a menu opens or closes in between.
+typedef struct {
+    uint8_t bit;               // the EP0172_KEY_* this button drives
+    uint8_t scancodes[2];      // what was sent when it went down
+    uint8_t count;
+} ep0172_button_t;
+
+static ep0172_button_t ep0172_buttons[2] = {
+        {EP0172_KEY_FIRE, {0, 0}, 0},
+        {EP0172_KEY_USE, {0, 0}, 0},
+};
+
+// Fire always fires. While a menu is open it also selects, so the same button
+// works as "shoot" and as "pick this"; holding it through New Game means you
+// start the level firing.
+static uint8_t ep0172_fire_scancodes(uint8_t *out) {
+    uint8_t n = 0;
+    out[n++] = SDL_SCANCODE_LCTRL;
+    if (menuactive) {
+        out[n++] = messageNeedsInput ? SDL_SCANCODE_Y : SDL_SCANCODE_RETURN;
+    }
+    return n;
+}
+
+// Use opens doors. In a menu it goes back a level instead. A yes/no prompt only
+// accepts y, n, space or escape, and space counts as "yes", so answer n there.
+static uint8_t ep0172_use_scancodes(uint8_t *out) {
+    uint8_t n = 0;
+    if (menuactive) {
+        out[n++] = messageNeedsInput ? SDL_SCANCODE_N : SDL_SCANCODE_BACKSPACE;
+    } else {
+        out[n++] = SDL_SCANCODE_SPACE;
+    }
+    return n;
+}
+
+static uint8_t ep0172_button_scancodes(uint8_t bit, uint8_t *out) {
+    return (bit == EP0172_KEY_FIRE) ? ep0172_fire_scancodes(out) : ep0172_use_scancodes(out);
+}
 
 static uint8_t ep0172_prev_keys;
 static bool ep0172_buttons_inited;
@@ -758,12 +805,25 @@ static void ep0172_controls_poll(void) {
     uint8_t changed = keys ^ ep0172_prev_keys;
     if (!changed) return;
     ep0172_prev_keys = keys;
+
     for (uint i = 0; i < count_of(ep0172_keymap); i++) {
         if (changed & ep0172_keymap[i].bit) {
             if (keys & ep0172_keymap[i].bit)
                 pico_key_down(ep0172_keymap[i].scancode, 0, 0);
             else
                 pico_key_up(ep0172_keymap[i].scancode, 0, 0);
+        }
+    }
+
+    for (uint b = 0; b < count_of(ep0172_buttons); b++) {
+        ep0172_button_t *btn = &ep0172_buttons[b];
+        if (!(changed & btn->bit)) continue;
+        if (keys & btn->bit) {
+            btn->count = ep0172_button_scancodes(btn->bit, btn->scancodes);
+            for (uint j = 0; j < btn->count; j++) pico_key_down(btn->scancodes[j], 0, 0);
+        } else {
+            for (uint j = 0; j < btn->count; j++) pico_key_up(btn->scancodes[j], 0, 0);
+            btn->count = 0;
         }
     }
 }

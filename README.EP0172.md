@@ -65,12 +65,16 @@ picotool load -v -x build/src/doom_tiny_ep0172_full.uf2
 Or two steps, if you prefer to keep the WAD separate:
 
 ```sh
-picotool load -v -t bin doom1.whx -o 0x10040000
+picotool load -v -t bin doom1.whx -o 0x10080000
 picotool load -v -x build/src/doom_tiny_ep0172.uf2
 ```
 
 **The WAD is not optional.** Flashing only the firmware gives a black screen: the
-game panics with `No WXD at 0x10040000` before it ever reaches the display setup.
+game panics with `No WXD at 0x10080000` before it ever reaches the display setup.
+
+The WAD address is `0x10080000` (512K in) rather than upstream's `0x10040000`,
+because the LCD build is bigger. The build runs `tools/check_flash_fit.sh` after
+linking and **fails** if the firmware ever grows into that address.
 
 ## Controls
 
@@ -78,8 +82,8 @@ game panics with `No WXD at 0x10040000` before it ever reaches the display setup
 |---|---|
 | Joystick up / down | walk forward / back |
 | Joystick left / right | turn |
-| Button K1 (GP14) | fire |
-| Button K2 (GP15) | use / open door |
+| Button K1 (GP14) | fire; in a menu it also selects (Enter) |
+| Button K2 (GP15) | use / open door; in a menu it goes back (Backspace) |
 | Tap the screen | Enter (menu select) |
 | Two-finger tap | Escape (menu) |
 | K1 + K2 together | Escape (menu) — fallback if touch is unavailable |
@@ -104,6 +108,8 @@ Pass these to `cmake`:
 | `PICODOOM_JOY_INVERT_X` / `_Y` | `1` / `1` | reverse an axis |
 | `PICODOOM_JOY_SWAP_XY` | `0` | exchange the two axes (if the stick is cross-wired) |
 | `PICODOOM_JOY_DEBUG` | `0` | print joystick/button changes on the serial console |
+| `PICODOOM_SFX` | `1` | sound effects through the buzzer |
+| `PICODOOM_MUSIC` | `0` | OPL music through the buzzer (expensive; see *Sound*) |
 
 ## How it works
 
@@ -125,6 +131,27 @@ output stage differs from the VGA build:
 
 The panel's address counter wraps inside its window, so the window is programmed
 once and frames stream back to back with no per-frame command traffic.
+
+### Sound
+
+Sound effects (and optionally music) come out of the **buzzer on GP13** instead
+of the I2S DAC, which the VGA build uses. `src/pico/i_picosound.c` mixes as
+before, then downmixes to mono, converts each sample to a 10-bit PWM duty value
+and writes those into a ring buffer. One DMA channel streams the ring into the
+PWM slice's compare register, paced by DMA timer 0 at 49.7kHz, and the read
+address wraps inside the ring so the stream never stops. The PWM carrier is
+`clk_sys / 1024`, about 264kHz, so the buzzer only sees the audio band.
+
+A piezo buzzer is loudest around 2-4kHz with almost no bass, so expect thin,
+buzzy sound rather than hi-fi. Effects are recognisable; music loses its bass
+and sounds like a tinny radio. Music is also the expensive part, because the OPL
+emulator runs for every sample, so `PICODOOM_MUSIC` is off by default. Turn it
+on and watch the frame rate.
+
+The pico_audio buffer pool is deliberately *not* used: its `take_audio_buffer()`
+needs a connection with a producer pool, and setting one up just to hand buffers
+back to ourselves cost more RAM and code than a single static buffer plus an
+atomic "one core is mixing" flag.
 
 ### Three things that are easy to get wrong
 

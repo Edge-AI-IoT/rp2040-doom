@@ -17,7 +17,7 @@ if (PICO_ON_DEVICE)
             ${CMAKE_CURRENT_LIST_DIR}/lcd_st7796.c
             )
     # the LCD driver is only compiled in when a target defines PICODOOM_LCD
-    target_link_libraries(common_pico INTERFACE hardware_spi hardware_dma hardware_adc)
+    target_link_libraries(common_pico INTERFACE hardware_spi hardware_dma hardware_adc hardware_pwm)
     pico_wrap_function(common_pico malloc)
     pico_wrap_function(common_pico calloc)
     pico_wrap_function(common_pico free)
