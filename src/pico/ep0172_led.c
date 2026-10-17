@@ -71,13 +71,13 @@ void ep0172_led_init(void) {
     led_write(0);
 }
 
-// A 0..255 level as a brightness for one colour channel, with a little gamma so
-// the fade looks even rather than falling off a cliff at the end.
+// A 0..255 level for one colour channel. Linear, and reaching full brightness
+// quickly, so a hit is obvious straight away and then falls away over the next
+// few tics rather than creeping up.
 static uint8_t level(int value, int full_at) {
     if (value <= 0) return 0;
     if (value >= full_at) return 255;
-    uint32_t t = (uint32_t) value * 255u / (uint32_t) full_at;
-    return (uint8_t) ((t * t) / 255u);
+    return (uint8_t) ((uint32_t) value * 255u / (uint32_t) full_at);
 }
 
 void ep0172_led_update(void) {
@@ -85,22 +85,24 @@ void ep0172_led_update(void) {
 
     player_t *p = &players[consoleplayer];
 
-    // firing: a short white flash, fading over the few tics the flash lasts
+    // firing: a short white flash, deliberately not at full brightness
     bool firing = p->psprites[ps_flash].state != NULL;
 
-    // being hit: red, fading with damagecount (about half a second)
-    uint8_t r = level(p->damagecount, 16);
+    // being hit: red, reaching full brightness quickly and then fading with
+    // damagecount (about half a second). 8 rather than 16 so even a small hit
+    // is clearly visible.
+    uint8_t r = level(p->damagecount, 8);
 
     // picking something up: green, fading with bonuscount
-    uint8_t g = level(p->bonuscount, 16);
+    uint8_t g = level(p->bonuscount, 8);
 
     // muzzle flash: white, and it wins over the other two
-    uint8_t w = firing ? 255 : 0;
+    uint8_t w = firing ? 110 : 0;
 
     if (w) {
         led_write(led_grb(w, w, w));
     } else {
-        // never fully dark: a dim idle colour so the LED is obviously alive
-        led_write(led_grb(r, g ? g : 6, 12));
+        // off when nothing is happening
+        led_write(led_grb(r, g, 0));
     }
 }
