@@ -509,8 +509,11 @@ function(add_doom_tiny SUFFIX RENDER_LIB)
 
         #NO_DRAW_MENU=1
         # SDK minimilization
-        PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
-        PICO_TIME_DEFAULT_ALARM_POOL_MAX_TIMERS=1
+        # The tiny build normally turns the SDK's alarm pool off to save space,
+        # but the wireless stack needs one, so the LCD build with Bluetooth keeps
+        # it (and needs more than one timer slot).
+        PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=$<IF:$<AND:$<STREQUAL:${SUFFIX},${PICODOOM_LCD_SUFFIX}>,$<BOOL:${PICODOOM_BT_GAMEPAD}>>,0,1>
+        PICO_TIME_DEFAULT_ALARM_POOL_MAX_TIMERS=$<IF:$<AND:$<STREQUAL:${SUFFIX},${PICODOOM_LCD_SUFFIX}>,$<BOOL:${PICODOOM_BT_GAMEPAD}>>,8,1>
         PICO_DISABLE_SHARED_IRQ_HANDLERS=1
         PICO_USE_OPTIMISTIC_SBRK=1
 
