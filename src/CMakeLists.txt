@@ -659,7 +659,10 @@ if (PICO_SDK)
         # but the LCD build is bigger (display driver plus PWM audio), so start
         # at 512K and leave plenty of room to grow. Must match the address used
         # when flashing doom1.whx.
-        set(EP0172_WAD_ADDR 0x10080000)
+        # 0x10080000 was enough for the game alone; the wireless firmware and
+        # BTstack need more, so the WAD starts at 1MB and the firmware has a
+        # megabyte to grow into.
+        set(EP0172_WAD_ADDR 0x10100000)
 
         add_doom_tiny(_ep0172 render_newhope)
         target_compile_definitions(doom_tiny_ep0172 PRIVATE
@@ -668,6 +671,7 @@ if (PICO_SDK)
                 $<$<BOOL:${PICODOOM_LCD_MADCTL}>:LCD_MADCTL=${PICODOOM_LCD_MADCTL}>
                 $<$<BOOL:${PICODOOM_LCD_SPI_MHZ}>:LCD_MHZ=${PICODOOM_LCD_SPI_MHZ}>
                 $<$<BOOL:${PICODOOM_LCD_TEST_PATTERN}>:LCD_TEST_PATTERN=${PICODOOM_LCD_TEST_PATTERN}>
+                $<$<BOOL:${PICODOOM_BT_GAMEPAD}>:PICODOOM_BT_GAMEPAD=1>
                 $<$<BOOL:${PICODOOM_LCD_HEARTBEAT}>:LCD_HEARTBEAT=1>
 
                 $<$<BOOL:${PICODOOM_JOY_INVERT_X}>:EP0172_JOY_INVERT_X=1>
@@ -692,6 +696,25 @@ if (PICO_SDK)
         if (DEFINED PICODOOM_BUZZER_PIN)
             target_compile_definitions(doom_tiny_ep0172 PRIVATE
                     PCSPEAKER_PIN=${PICODOOM_BUZZER_PIN})
+        endif()
+
+        # Optional Bluetooth gamepad input. The library lives in its own
+        # repository; point PICO_BT_GAMEPAD_PATH at it.
+        if (PICODOOM_BT_GAMEPAD)
+            if (NOT PICO_BT_GAMEPAD_PATH)
+                set(PICO_BT_GAMEPAD_PATH $ENV{HOME}/Work/pico/libs/pico-bt-gamepad)
+            endif()
+            if (EXISTS ${PICO_BT_GAMEPAD_PATH}/CMakeLists.txt)
+                add_subdirectory(${PICO_BT_GAMEPAD_PATH} ${CMAKE_BINARY_DIR}/pico-bt-gamepad)
+                target_link_libraries(doom_tiny_ep0172 PRIVATE bt_gamepad)
+                # BTstack stores pairing keys near the end of flash; keep them
+                # clear of the game's save area, which grows from the end of the
+                # WAD towards the end of flash.
+                target_compile_definitions(doom_tiny_ep0172 PRIVATE
+                        PICO_FLASH_BANK_STORAGE_OFFSET=0x3FE000)
+            else()
+                message(WARNING "PICODOOM_BT_GAMEPAD is on but ${PICO_BT_GAMEPAD_PATH} has no CMakeLists.txt")
+            endif()
         endif()
 
         # PC speaker sound effects are read from the original shareware

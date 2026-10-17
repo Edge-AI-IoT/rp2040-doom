@@ -40,9 +40,13 @@
 #include "hardware/adc.h"
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
+#include "hardware/clocks.h"
 #include "lcd_st7796.h"
 #if PICODOOM_RGB_LED
 #include "ep0172_led.h"
+#endif
+#if PICODOOM_BT_GAMEPAD
+#include "bt_gamepad.h"
 #endif
 #endif
 #if USB_SUPPORT
@@ -795,6 +799,27 @@ static void ep0172_controls_poll(void) {
 #endif
 
     uint8_t keys = ep0172_touch_poll();
+
+#if PICODOOM_BT_GAMEPAD
+    // A Bluetooth controller works alongside the onboard controls: the bits are
+    // merged, so either can drive the game. Left stick moves and turns, A or the
+    // right trigger fires, B opens doors, Start is the menu. The D-pad comes
+    // through as the same up/down/left/right buttons.
+    {
+        bt_gamepad_state_t pad;
+        bt_gamepad_get_state(&pad);
+        if (pad.connected) {
+            const int16_t dead = 8000; // of 32767
+            if (pad.lx < -dead || (pad.buttons & BT_PAD_LEFT)) keys |= EP0172_KEY_LEFT;
+            if (pad.lx > dead || (pad.buttons & BT_PAD_RIGHT)) keys |= EP0172_KEY_RIGHT;
+            if (pad.ly < -dead || (pad.buttons & BT_PAD_UP)) keys |= EP0172_KEY_UP;
+            if (pad.ly > dead || (pad.buttons & BT_PAD_DOWN)) keys |= EP0172_KEY_DOWN;
+            if ((pad.buttons & BT_PAD_A) || pad.rt > 128) keys |= EP0172_KEY_FIRE;
+            if (pad.buttons & BT_PAD_B) keys |= EP0172_KEY_USE;
+            if (pad.buttons & BT_PAD_START) keys |= EP0172_KEY_ESCAPE;
+        }
+    }
+#endif
     if (dy < -EP0172_JOY_DEADZONE) keys |= EP0172_KEY_UP;
     if (dy > EP0172_JOY_DEADZONE) keys |= EP0172_KEY_DOWN;
     if (dx < -EP0172_JOY_DEADZONE) keys |= EP0172_KEY_LEFT;
@@ -849,6 +874,27 @@ void I_InputInit(void) {
 #if PICODOOM_LCD && PICODOOM_RGB_LED
     ep0172_led_init();
 #endif
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+    {
+        static const bt_gamepad_config_t bt_cfg = {
+                .auto_connect = true,
+                .address = NULL,
+                .inquiry_seconds = 10,
+                .verbose = false,
+        };
+        if (bt_gamepad_init(&bt_cfg)) {
+            // Starting the wireless chip reconfigures the system clocks, which
+            // would undo the overclock and leave the console's baud rate wrong.
+            // Put both back and reopen the console. This happens before the LCD
+            // is set up, so the display picks up the corrected clocks.
+            set_sys_clock_khz(270000, true);
+            clock_configure(clk_peri, 0,
+                            CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
+                            270000000, 135000000);
+            stdio_init_all();
+        }
+    }
+#endif
 #if PICO_NO_HARDWARE
     platform_key_down = pico_key_down;
     platform_key_up = pico_key_up;
@@ -870,6 +916,11 @@ void I_GetEvent() {
 }
 
 void I_GetEventTimeout(int key_timeout) {
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+    // poll mode: the wireless stack only runs when we ask it to, so it can never
+    // run while a save game is writing to flash
+    bt_gamepad_poll();
+#endif
 #if PICODOOM_LCD
     ep0172_controls_poll();
 #if PICODOOM_RGB_LED
