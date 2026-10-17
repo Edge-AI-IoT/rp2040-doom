@@ -48,6 +48,8 @@ bi_decl(bi_1pin_with_name(LCD_PIN_RST, "LCD RST"));
 static int dma_chan = -1;
 static uint32_t actual_baud;
 
+static void lcd_reset_and_init_panel(void);
+
 static inline void wait_spi(void) { while (spi_is_busy(LCD_SPI)) tight_loop_contents(); }
 
 // send one command byte (DC low), then leave DC high for any data that follows
@@ -68,6 +70,13 @@ uint32_t lcd_get_baudrate(void) {
 
 int lcd_dma_channel(void) {
     return dma_chan;
+}
+
+// Re-run the reset and initialisation without touching the SPI, GPIO or DMA
+// setup. Recovers a panel that has glitched or reset itself.
+void lcd_reinit(void) {
+    if (dma_chan < 0) return;
+    lcd_reset_and_init_panel();
 }
 
 void lcd_set_window(int x, int y, int w, int h) {
@@ -144,44 +153,11 @@ void lcd_fill_screen(uint16_t colour) {
     lcd_fill_rect(0, 0, LCD_PANEL_W, LCD_PANEL_H, colour);
 }
 
-bool lcd_init(uint32_t baud) {
-    if (!baud) baud = LCD_DEFAULT_BAUD;
-
-    actual_baud = spi_init(LCD_SPI, baud);
-    printf("lcd: SPI0 requested %u Hz, got %u Hz\n", (unsigned) baud, (unsigned) actual_baud);
-    gpio_set_function(LCD_PIN_CLK, GPIO_FUNC_SPI);
-    gpio_set_function(LCD_PIN_DIN, GPIO_FUNC_SPI);
-#if LCD_DRIVE_12MA
-    // 12mA gives faster edges, which at 67.5MHz overshot enough that the panel
-    // showed nothing at all. Off by default; see lcd_st7796.h.
-    gpio_set_drive_strength(LCD_PIN_CLK, GPIO_DRIVE_STRENGTH_12MA);
-    gpio_set_drive_strength(LCD_PIN_DIN, GPIO_DRIVE_STRENGTH_12MA);
-    gpio_set_drive_strength(LCD_PIN_CS, GPIO_DRIVE_STRENGTH_12MA);
-    gpio_set_drive_strength(LCD_PIN_DC, GPIO_DRIVE_STRENGTH_12MA);
-    gpio_set_drive_strength(LCD_PIN_RST, GPIO_DRIVE_STRENGTH_12MA);
-#endif
-    gpio_init(LCD_PIN_CS);
-    gpio_set_dir(LCD_PIN_CS, GPIO_OUT);
-    gpio_put(LCD_PIN_CS, 1);
-    gpio_init(LCD_PIN_DC);
-    gpio_set_dir(LCD_PIN_DC, GPIO_OUT);
-    gpio_put(LCD_PIN_DC, 1);
-    gpio_init(LCD_PIN_RST);
-    gpio_set_dir(LCD_PIN_RST, GPIO_OUT);
-    gpio_put(LCD_PIN_RST, 1);
-
-    // The panel's control lines run alongside the SPI clock on this board, and a
-    // glitch on RST resets the panel (which shows up as inverted colours and
-    // then a black screen because a reset leaves it inverted and asleep). The
-    // internal pull-ups add a little resistance to a glitch in the dangerous
-    // direction, a low pulse, for free.
-    gpio_pull_up(LCD_PIN_RST);
-    gpio_pull_up(LCD_PIN_DC);
-    gpio_pull_up(LCD_PIN_CS);
-
-    dma_chan = dma_claim_unused_channel(false);
-    if (dma_chan < 0) return false;
-
+// Reset the panel and send the whole initialisation sequence. Split out of
+// lcd_init so it can be repeated at runtime: the panel is wired write-only,
+// so the firmware cannot tell that it has reset itself, and this is the only
+// way back without rebooting.
+static void lcd_reset_and_init_panel(void) {
     // hardware reset pulse
     gpio_put(LCD_PIN_RST, 1);
     sleep_ms(10);
@@ -246,6 +222,48 @@ bool lcd_init(uint32_t baud) {
     // this board does the same.
     lcd_cmd(0x21);
     wait_spi();
+
+}
+
+bool lcd_init(uint32_t baud) {
+    if (!baud) baud = LCD_DEFAULT_BAUD;
+
+    actual_baud = spi_init(LCD_SPI, baud);
+    printf("lcd: SPI0 requested %u Hz, got %u Hz\n", (unsigned) baud, (unsigned) actual_baud);
+    gpio_set_function(LCD_PIN_CLK, GPIO_FUNC_SPI);
+    gpio_set_function(LCD_PIN_DIN, GPIO_FUNC_SPI);
+#if LCD_DRIVE_12MA
+    // 12mA gives faster edges, which at 67.5MHz overshot enough that the panel
+    // showed nothing at all. Off by default; see lcd_st7796.h.
+    gpio_set_drive_strength(LCD_PIN_CLK, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_drive_strength(LCD_PIN_DIN, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_drive_strength(LCD_PIN_CS, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_drive_strength(LCD_PIN_DC, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_drive_strength(LCD_PIN_RST, GPIO_DRIVE_STRENGTH_12MA);
+#endif
+    gpio_init(LCD_PIN_CS);
+    gpio_set_dir(LCD_PIN_CS, GPIO_OUT);
+    gpio_put(LCD_PIN_CS, 1);
+    gpio_init(LCD_PIN_DC);
+    gpio_set_dir(LCD_PIN_DC, GPIO_OUT);
+    gpio_put(LCD_PIN_DC, 1);
+    gpio_init(LCD_PIN_RST);
+    gpio_set_dir(LCD_PIN_RST, GPIO_OUT);
+    gpio_put(LCD_PIN_RST, 1);
+
+    // The panel's control lines run alongside the SPI clock on this board, and a
+    // glitch on RST resets the panel (which shows up as inverted colours and
+    // then a black screen because a reset leaves it inverted and asleep). The
+    // internal pull-ups add a little resistance to a glitch in the dangerous
+    // direction, a low pulse, for free.
+    gpio_pull_up(LCD_PIN_RST);
+    gpio_pull_up(LCD_PIN_DC);
+    gpio_pull_up(LCD_PIN_CS);
+
+    dma_chan = dma_claim_unused_channel(false);
+    if (dma_chan < 0) return false;
+
+    lcd_reset_and_init_panel();
 
     return true;
 }

@@ -63,6 +63,11 @@ bool lcd_init(uint32_t baud);
 // The SPI clock actually in use (the SPI block may round the request).
 uint32_t lcd_get_baudrate(void);
 
+// Re-run the panel's reset and initialisation. Recovers a panel that has
+// glitched or reset itself (the panel is wired write-only, so this cannot be
+// detected automatically).
+void lcd_reinit(void);
+
 // Point the panel at a wxh region at (x,y) and leave it expecting a continuous
 // stream of 16bpp pixels. This only needs calling once, when playback starts:
 // the controller wraps its address counter inside the window, so the game can

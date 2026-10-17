@@ -40,6 +40,7 @@
 #include "hardware/adc.h"
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
+#include "lcd_st7796.h"
 #endif
 #if USB_SUPPORT
 #include "pico/binary_info.h"
@@ -797,9 +798,15 @@ static void ep0172_controls_poll(void) {
     if (dx > EP0172_JOY_DEADZONE) keys |= EP0172_KEY_RIGHT;
     if (!gpio_get(EP0172_FIRE_PIN)) keys |= EP0172_KEY_FIRE;
     if (!gpio_get(EP0172_USE_PIN)) keys |= EP0172_KEY_USE;
-    // both buttons together also opens/closes the menu
+    // both buttons together also opens/closes the menu, and holding them for
+    // about two seconds re-initialises the panel, which is the way back if it
+    // glitched. At roughly 35 calls a second, 70 is two seconds.
+    static int both_held;
     if ((keys & (EP0172_KEY_FIRE | EP0172_KEY_USE)) == (EP0172_KEY_FIRE | EP0172_KEY_USE)) {
         keys |= EP0172_KEY_ESCAPE;
+        if (++both_held == 70) lcd_reinit();
+    } else {
+        both_held = 0;
     }
 
     uint8_t changed = keys ^ ep0172_prev_keys;

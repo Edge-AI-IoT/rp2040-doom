@@ -114,6 +114,12 @@ void pcspeaker_init(void) {
     if (pcspeaker_inited) return;
 
     gpio_set_function(PCSPEAKER_PIN, GPIO_FUNC_PWM);
+    // Driving the buzzer disturbs the panel on this board: the same tone stream
+    // sent to GP16 (an LED) is harmless, so it is the buzzer itself. Soften the
+    // edges as much as the pads allow, which reduces both the current spike and
+    // what radiates.
+    gpio_set_slew_rate(PCSPEAKER_PIN, GPIO_SLEW_RATE_SLOW);
+    gpio_set_drive_strength(PCSPEAKER_PIN, GPIO_DRIVE_STRENGTH_2MA);
     pcspeaker_slice = pwm_gpio_to_slice_num(PCSPEAKER_PIN);
     pcspeaker_chan = pwm_gpio_to_channel(PCSPEAKER_PIN);
     pcspeaker_counter_hz = clock_get_hz(clk_sys) / PCSPEAKER_CLKDIV;
