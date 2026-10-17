@@ -1144,6 +1144,11 @@ static uint16_t __aligned(4) lcd_out_line[2][LCD_OUT_W];
 static uint16_t __aligned(4) lcd_text_line[TXT_SCREEN_W * 8]; // text mode renders 640 pixels wide
 #endif
 
+#if LCD_HEARTBEAT
+// where the time goes: the per line handler duration and the time between
+// heartbeats tells apart a slow handler from a slow SPI transfer
+static uint32_t lcd_irq_us_total, lcd_irq_count, lcd_beat_us;
+#endif
 static uint16_t lcd_next_line;   // next output line to push this frame
 static int lcd_last_src = -1;    // source line last rendered (see LCD_SRC_LINE)
 static bool lcd_frame_running;
@@ -1214,14 +1219,24 @@ static void __not_in_flash_func(lcd_push_line)(int y) {
 
 static void __not_in_flash_func(lcd_start_frame)(void) {
     new_frame_stuff();
+    // re-arm the panel's registers and restart its pixel stream; see
+    // lcd_stream_begin. Cheap, and it makes a glitched panel recover by itself.
+    lcd_stream_begin(LCD_OUT_X, LCD_OUT_Y, LCD_OUT_W, LCD_OUT_H);
     lcd_frame_count++;
 #if LCD_HEARTBEAT
     if ((lcd_frame_count % 60) == 0) {
         // the clocks are included because a slow display with an inaccessible
         // debug port looks like the chip being in a marginal state: if clk_sys
         // or clk_peri have dropped, everything would slow down together
-        printf("lcd: frame %u fb %u vt %u clk_sys %u clk_peri %u spi %u\n",
+        uint32_t now = time_us_32();
+        uint32_t per_frame = lcd_beat_us ? (now - lcd_beat_us) / 60 : 0;
+        uint32_t per_line = lcd_irq_count ? lcd_irq_us_total / lcd_irq_count : 0;
+        lcd_beat_us = now;
+        lcd_irq_us_total = 0;
+        lcd_irq_count = 0;
+        printf("lcd: frame %u fb %u vt %u %u us/frame %u us/line clk_sys %u clk_peri %u spi %u\n",
                (unsigned) lcd_frame_count, (unsigned) display_frame_index, (unsigned) display_video_type,
+               (unsigned) per_frame, (unsigned) per_line,
                (unsigned) clock_get_hz(clk_sys), (unsigned) clock_get_hz(clk_peri),
                (unsigned) lcd_get_baudrate());
     }
@@ -1233,6 +1248,9 @@ static void __not_in_flash_func(lcd_start_frame)(void) {
 }
 
 static void __not_in_flash_func(lcd_line_irq)(void) {
+#if LCD_HEARTBEAT
+    uint32_t t0 = time_us_32();
+#endif
     dma_hw->ints0 = 1u << lcd_dma_chan;
     if (!lcd_frame_running) return;
     if (lcd_next_line < LCD_OUT_H) {
@@ -1242,6 +1260,10 @@ static void __not_in_flash_func(lcd_line_irq)(void) {
         lcd_frame_running = false;
         lcd_start_frame();
     }
+#if LCD_HEARTBEAT
+    lcd_irq_us_total += time_us_32() - t0;
+    lcd_irq_count++;
+#endif
 }
 #endif // PICODOOM_LCD
 #pragma GCC pop_options

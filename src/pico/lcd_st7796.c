@@ -81,10 +81,22 @@ void lcd_set_window(int x, int y, int w, int h) {
     lcd_cmd(0x2C); // memory write: pixel data follows, DC is already high
 }
 
-// Unlike the fill/test-pattern helpers this is called once, when the game takes
-// over the panel, so it may use blocking writes.
+// Point the panel at a wxh region and leave it expecting a stream of 16bpp
+// pixels. Called at the start of every frame: the essential registers are
+// re-sent each time (about 25us of SPI against a 41ms frame) so that if a glitch
+// resets the panel or corrupts one of them, the next frame puts it right. A
+// reset would otherwise leave the panel inverted and then asleep, which is
+// exactly what was seen on hardware.
 void lcd_stream_begin(int x, int y, int w, int h) {
-    lcd_set_window(x, y, w, h);
+    while (spi_is_busy(LCD_SPI)) tight_loop_contents();
+    lcd_cmd(0x3A);
+    lcd_data1(0x55);            // 16bpp
+    lcd_cmd(0x36);
+    lcd_data1(LCD_MADCTL);      // orientation
+    lcd_cmd(0x21);              // inversion on (this panel needs it)
+    lcd_cmd(0x11);              // sleep out, in case it was reset
+    lcd_cmd(0x29);              // display on
+    lcd_set_window(x, y, w, h); // also issues 0x2C to restart the pixel stream
     spi_set_format(LCD_SPI, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
 }
 
