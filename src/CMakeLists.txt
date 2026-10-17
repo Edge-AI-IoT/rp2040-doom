@@ -682,11 +682,17 @@ if (PICO_SDK)
         # $<BOOL:> generator expression above (which treats 0 as "unset").
         foreach (opt PICODOOM_SOUND PICODOOM_SFX_VOLUME PICODOOM_MUSIC
                      PICODOOM_JOY_DEADZONE PICODOOM_JOY_INVERT_X PICODOOM_JOY_INVERT_Y
-                     PICODOOM_JOY_SWAP_XY PICODOOM_JOY_DEBUG)
+                     PICODOOM_JOY_SWAP_XY PICODOOM_JOY_DEBUG PICODOOM_BUZZER_PIN
+                     PICODOOM_SYS_KHZ PICODOOM_BUZZER_MAX_DUTY)
             if (DEFINED ${opt})
                 target_compile_definitions(doom_tiny_ep0172 PRIVATE ${opt}=${${opt}})
             endif()
         endforeach()
+        # PICODOOM_BUZZER_PIN sets PCSPEAKER_PIN in i_pcspeaker.c
+        if (DEFINED PICODOOM_BUZZER_PIN)
+            target_compile_definitions(doom_tiny_ep0172 PRIVATE
+                    PCSPEAKER_PIN=${PICODOOM_BUZZER_PIN})
+        endif()
 
         # PC speaker sound effects are read from the original shareware
         # DOOM1.WAD at build time, because the WAD that is flashed to the board

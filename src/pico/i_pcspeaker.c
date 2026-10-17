@@ -18,6 +18,8 @@
 // This file is compiled into every RP2xxx build, but only does anything for
 // the EP-0172 build with PC speaker sound selected.
 #include "pico.h"
+// for the PICODOOM_SOUND default
+#include "i_picosound.h"
 #if PICODOOM_LCD && PICODOOM_SOUND == 1
 
 #include <string.h>
@@ -29,7 +31,12 @@
 #include "i_pcspeaker.h"
 #include "pcspeaker_sfx.h"
 
+// The buzzer on the EP-0172 is GP13. Override with -DPICODOOM_BUZZER_PIN=<n> to
+// send the same tone stream somewhere harmless (GP16 is LED D1 on the board),
+// which is how we tell a hardware problem with the buzzer from a firmware one.
+#ifndef PCSPEAKER_PIN
 #define PCSPEAKER_PIN 13
+#endif
 // the DOS code ticked at 140Hz
 #define PCSPEAKER_TICK_US (1000000 / 140)
 // longest effect in DOOM1.WAD is 146 tones; leave room to spare
