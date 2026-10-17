@@ -42,6 +42,19 @@
 #define LCD_MHZ 68
 #endif
 
+// Drive the panel's pins at 12mA instead of the default 4mA. Off by default: the
+// faster edges upset the panel at 67.5MHz. Only useful at a lower SPI clock.
+#ifndef LCD_DRIVE_12MA
+#define LCD_DRIVE_12MA 0
+#endif
+
+// Re-send the panel's essential registers at every frame start, in the hope that
+// a glitched panel repairs itself on the next frame. Off by default: on hardware
+// it left the screen white and garbled.
+#ifndef LCD_PANEL_REARM
+#define LCD_PANEL_REARM 0
+#endif
+
 // Bring up SPI0, reset and configure the panel and claim a DMA channel.
 // `baud` is the requested SPI clock; 0 selects a default. Returns false if the
 // panel could not be initialised (no free DMA channel).
