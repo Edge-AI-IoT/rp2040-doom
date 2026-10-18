@@ -350,16 +350,28 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 * Saving to flash is not implemented upstream either (`picoflash_sector_program`
   is never called), so the save-game path is untested.
 * 3:2 scaling is nearest-neighbour, so the image is slightly uneven horizontally.
-* Bluetooth pairing is not reliable yet. The stack initialises, scans, connects
-  and reaches Secure Simple Pairing; it has paired and streamed HID reports, but
-  a pad that drops the link is then refused with status `0x05` (authentication
-  failure) and reason `0x13` (remote user terminated) until it is paired again
-  from scratch. Two library fixes are in for this, both needing a retest with a
-  controller: the stack is now polled from `I_Sleep` as well as the event loop
-  (35 calls a second was too slow to service the HID channel), and the axis
-  scaling was wrong for unsigned axes (`scale_axis()`'s signed case caught 0..127
-  first, so the whole negative half of a stick read as full down and right - which
-  is why only "down" ever registered).
+* Bluetooth pairing is not reliable yet, and needs a retest. The stack
+  initialises, scans, connects and reaches Secure Simple Pairing, and it has
+  paired and streamed HID reports; but a pad that drops the link is then refused
+  with status `0x05` (authentication failure) and reason `0x13` (remote user
+  terminated) until it is paired again from scratch. Three fixes are in for this,
+  none of them yet verified against a controller:
+  1. the stack is now polled from `I_Sleep` as well as the event loop - 35 calls
+     a second was too slow to service the HID channel;
+  2. the axis scaling was wrong for unsigned axes, which is why only "down" ever
+     registered (`scale_axis()`'s signed case caught 0..127 first, so the whole
+     negative half of a stick read as full down and right);
+  3. **the freeze on connecting.** Pairing stores the link key in flash, and on
+     RP2350 a flash write needs the other core stopped. Core 1 was never made a
+     lockout victim, so `flash_safe_execute()` hit its `assert(false)` and
+     aborted into `_exit`: the game froze and the pad dropped the link. Core 1
+     now calls `flash_safe_execute_core_init()` before the launch handshake, and
+     the boot log confirms it with `core1 flash lockout: ready`. The display
+     stalls for the length of the write, which is a one-off hitch.
+
+  This is the failure that `picoflash.c` exists to avoid for save games, and it
+  is worth checking that path too: it does its own XIP dance without the lockout,
+  so it would stall or crash core 1 the same way if a save game is ever written.
 
 ## Next steps
 

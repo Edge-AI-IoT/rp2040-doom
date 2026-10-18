@@ -24,6 +24,9 @@
 #include <doom/r_data.h>
 #include "doom/f_wipe.h"
 #include "pico.h"
+#if PICODOOM_BT_GAMEPAD
+#include "pico/flash.h"
+#endif
 
 #include "config.h"
 #include "d_loop.h"
@@ -1313,6 +1316,16 @@ static void core1() {
         dma_channel_set_irq0_enabled(lcd_dma_chan, true);
     }
 #endif
+#if PICODOOM_BT_GAMEPAD
+    // The Bluetooth stack stores pairing keys in flash, and on RP2350 a flash
+    // write needs this core stopped: while XIP is off, the code this core is
+    // running disappears from under it. flash_safe_execute() asserts if the
+    // other core has not been through here, and that abort lands in _exit -
+    // which is exactly what froze the game the moment a controller paired.
+    // Done before the handshake below so core 0 cannot reach a flash write
+    // before this is ready. The display stalls for the length of the write.
+    flash_safe_execute_core_init();
+#endif
     sem_release(&core1_launch);
     if (lcd_dma_chan >= 0) lcd_start_frame();
     while (true) {
@@ -1395,6 +1408,12 @@ void I_InitGraphics(void)
     multicore_launch_core1(core1);
     // wait for core1 launch as it may do malloc and we have no mutex around that
     sem_acquire_blocking(&core1_launch);
+#if PICODOOM_BT_GAMEPAD
+    // A flash write (the Bluetooth link key store) needs core 1 to be a lockout
+    // victim, or flash_safe_execute() asserts and aborts the game.
+    printf("core1 flash lockout: %s\n",
+           multicore_lockout_victim_is_initialized(1) ? "ready" : "NOT READY");
+#endif
 #if USE_ZONE_FOR_MALLOC
     disallow_core1_malloc = true;
 #endif
