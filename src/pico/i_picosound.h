@@ -42,7 +42,7 @@ typedef struct audio_buffer audio_buffer_t;
 //       output. Needs the RC filter on the output pin and a real speaker,
 //       because a buzzer cannot reproduce it.
 #ifndef PICODOOM_SOUND
-#define PICODOOM_SOUND 1
+#define PICODOOM_SOUND 0   // silent by default; see the note in i_sound.c
 #endif
 
 void I_PicoSoundSetMusicGenerator(void (*generator)(audio_buffer_t *buffer));

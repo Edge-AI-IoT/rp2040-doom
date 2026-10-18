@@ -26,7 +26,12 @@
 #if PICODOOM_LCD
 // Sound output mode; see PICODOOM_SOUND in src/pico/i_picosound.h
 #ifndef PICODOOM_SOUND
-#define PICODOOM_SOUND 1
+// Silent by default. The buzzer is loud, it is monophonic, and on this board it
+// also couples into the panel's reset line: playing effects can reset the
+// display, which looks like the game restarting. Its 140 Hz timer interrupt also
+// shares core 0 with the game loop and the wireless stack. Set PICODOOM_SOUND=1
+// (buzzer) or 2 (sampled audio on GP22) to turn sound back on.
+#define PICODOOM_SOUND 0
 #endif
 // Only used when PICODOOM_SOUND == 2 (sampled audio). Music is the expensive
 // part on both flash and processing time, so it is off by default.
