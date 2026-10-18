@@ -44,14 +44,21 @@ if (PICO_ON_DEVICE)
         #
         # The main stack is 0x800 by default, which is where core 0 keeps it (in
         # scratch Y). The whole wireless stack - BTstack, the CYW43 driver, and
-        # its printf - runs on that stack from the game loop, and 2K is not
-        # enough: the overflow shows up as a usage fault with UFSR "invalid
-        # state", and the fault handler, running on the same exhausted stack,
-        # then hangs in its own printf. Scratch Y is 4K but not all of it is
-        # free, so this is as far as it goes without a custom linker script.
+        # its printf - runs on that stack from the game loop, and it is too
+        # small: an overflow shows up as a usage fault with UFSR "invalid
+        # state". It cannot simply be enlarged, because 0x690 bytes of scratch Y
+        # are already taken by the OPL music renderer's tables, which leaves
+        # only 368 bytes of slack below the default stack - and enlarging the
+        # stack eats that slack, so an overflow reaches the OPL tables sooner.
+        # Keeping the default is therefore the safer of the two; a real fix
+        # needs a custom linker script to move the stack into RAM, or the
+        # wireless work moved off the game loop's stack.
+        #
+        # What is done instead is to keep the stack usage down: the library's
+        # verbose report dump is off, since it printed twelve lines per HID
+        # report from deep inside the wireless call chain.
         target_compile_definitions(common_pico INTERFACE
                 PICO_HEAP_SIZE=0x30000
-                PICO_STACK_SIZE=0x900
                 USE_ZONE_FOR_MALLOC=0
         )
     else()
