@@ -927,13 +927,29 @@ void I_InputInit(void) {
 // called before bt_gamepad_init().
 static bool bt_gamepad_started;
 
+// How often the idle path may poll the wireless stack. 100 Hz is far more than
+// the drain needs and costs about a hundredth of the CPU; without the limit the
+// game visibly slowed down with a controller connected.
+#ifndef PICODOOM_BT_POLL_US
+#define PICODOOM_BT_POLL_US 10000
+#endif
+
 // The stack runs in poll mode, so it only makes progress when we call it. The
-// game loop calls it about 35 times a second, which is too slow to keep a
-// controller's HID channel serviced (the pad gives up and drops the link), so
-// the wait for the next tic polls it too - that path runs thousands of times a
-// second. Both call sites are on core 0 and never nested.
+// game loop calls it about 35 times a second, which is enough to drain the
+// chip's 4K host-bound buffer against a pad that sends a few KB a second, but
+// the idle path below polls it as well so that the scan and the connection
+// handshake are not starved while the game waits for the next tic. That is rate
+// limited: every poll costs real SPI time, and polling from every I_Sleep was
+// measurably slowing the game down.
 void I_InputPollWireless(void) {
-    if (bt_gamepad_started) bt_gamepad_poll();
+    if (!bt_gamepad_started) return;
+
+    static uint32_t last_us;
+    uint32_t now = time_us_32();
+    if (now - last_us < PICODOOM_BT_POLL_US) return;
+    last_us = now;
+
+    bt_gamepad_poll();
 }
 
 // Starting the wireless stack is done from I_InitGraphics rather than here,
@@ -968,10 +984,12 @@ void I_InputInitWireless(void) {
             // host-bound buffer, which freezes the whole game. Asking for the
             // pairing ourselves first takes the collision out.
             .pair_on_connect = true,
-            // Verbose while pairing is still being brought up: this prints the
-            // scan, the controller that was found and the SSP negotiation, which
-            // is otherwise invisible. Turn it off once pairing works.
-            .verbose = true,
+            // Off by default: this prints every changed HID report, and a
+            // stick being moved changes it constantly, so it costs real time in
+            // the game loop and pushes the wireless stack's already deep call
+            // chain further into core 0's small stack. Turn it on only to
+            // identify a controller's buttons against the raw reports.
+            .verbose = false,
     };
     bool started = bt_gamepad_init(&bt_cfg);
     printf("bt: init %s\n", started ? "ok" : "failed");
