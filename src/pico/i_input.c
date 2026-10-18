@@ -838,6 +838,12 @@ static void ep0172_controls_poll(void) {
             if (pad.ly > dead || (pad.buttons & BT_PAD_DOWN)) keys |= EP0172_KEY_DOWN;
             if ((pad.buttons & BT_PAD_A) || pad.rt > 128) keys |= EP0172_KEY_FIRE;
             if (pad.buttons & BT_PAD_B) keys |= EP0172_KEY_USE;
+            // This pad sends no HID report descriptor, so the library decodes
+            // its reports as DualShock 4 ones and its face buttons arrive as the
+            // shoulders. Accept those as fire and use too, so A and B work; on a
+            // pad whose shoulders really are shoulders they simply fire as well.
+            if (pad.buttons & (BT_PAD_L1 | BT_PAD_L2)) keys |= EP0172_KEY_FIRE;
+            if (pad.buttons & (BT_PAD_R1 | BT_PAD_R2)) keys |= EP0172_KEY_USE;
             if (pad.buttons & BT_PAD_START) keys |= EP0172_KEY_ESCAPE;
         }
     }
@@ -984,11 +990,9 @@ void I_InputInitWireless(void) {
             // host-bound buffer, which freezes the whole game. Asking for the
             // pairing ourselves first takes the collision out.
             .pair_on_connect = true,
-            // Off by default: this prints every changed HID report, and a
-            // stick being moved changes it constantly, so it costs real time in
-            // the game loop and pushes the wireless stack's already deep call
-            // chain further into core 0's small stack. Turn it on only to
-            // identify a controller's buttons against the raw reports.
+            // Off: any printing from inside the wireless call chain costs time
+            // in the game loop and pushes a stack that is already too small,
+            // and with it on core 0's own console output comes out garbled.
             .verbose = false,
     };
     bool started = bt_gamepad_init(&bt_cfg);
