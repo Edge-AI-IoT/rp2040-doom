@@ -124,6 +124,12 @@ int main(int argc, char **argv)
                (cr & POWMAN_CHIP_RESET_HAD_WATCHDOG_RESET_SWCORE_BITS) ? " WATCHDOG" : "",
                (cr & POWMAN_CHIP_RESET_HAD_DP_RESET_REQ_BITS) ? " DEBUGGER" : "",
                (cr & POWMAN_CHIP_RESET_HAD_RESCUE_BITS) ? " RESCUE" : "");
+        // and whether the previous run died in a fault handler, which the
+        // scratch registers keep across the reset
+        {
+            extern void fault_report_print_stored(void);
+            fault_report_print_stored();
+        }
     }
 #endif
 #if PICO_BUILD

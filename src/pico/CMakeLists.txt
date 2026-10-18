@@ -41,8 +41,17 @@ if (PICO_ON_DEVICE)
         #
         # NOTE: no pico_wrap_function here - the malloc wrappers only exist for
         # USE_ZONE_FOR_MALLOC=1.
+        #
+        # The main stack is 0x800 by default, which is where core 0 keeps it (in
+        # scratch Y). The whole wireless stack - BTstack, the CYW43 driver, and
+        # its printf - runs on that stack from the game loop, and 2K is not
+        # enough: the overflow shows up as a usage fault with UFSR "invalid
+        # state", and the fault handler, running on the same exhausted stack,
+        # then hangs in its own printf. Scratch Y is 4K but not all of it is
+        # free, so this is as far as it goes without a custom linker script.
         target_compile_definitions(common_pico INTERFACE
                 PICO_HEAP_SIZE=0x30000
+                PICO_STACK_SIZE=0x900
                 USE_ZONE_FOR_MALLOC=0
         )
     else()
