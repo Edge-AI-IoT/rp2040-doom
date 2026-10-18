@@ -111,6 +111,7 @@ Pass these to `cmake`:
 | `PICODOOM_SOUND` | `1` | `1` PC speaker effects on the buzzer, `2` sampled audio on GP22, `0` silent |
 | `PICODOOM_MUSIC` | `0` | OPL music, only used when `PICODOOM_SOUND=2` |
 | `PICODOOM_BT_GAMEPAD` | `0` | `1` builds in the Bluetooth gamepad input (see below) |
+| `PICODOOM_BT_PAIR_PROMPT` | `0` | `1` asks before connecting to a controller found (pauses the game) |
 | `PICO_BT_GAMEPAD_PATH` | `~/Work/pico/libs/pico-bt-gamepad` | where the Bluetooth library lives |
 | `PICODOOM_LCD_HEARTBEAT` | `0` | `1` prints frame timings and the zone's free memory |
 | `DOOM1_WAD` | `~/.local/share/chocolate-doom/doom1.wad` | where to read the PC speaker effects from |
@@ -188,15 +189,39 @@ not serviced quickly enough and the pad drops the link. Polling from `I_Sleep` i
 safe because it is never called from the event path, so the two cannot nest, and
 a save game writing to flash cannot be interrupted by it either.
 
-When a controller is found the game asks whether to pair, using Doom's own message
-box: it pauses, draws the text, and takes `y`/`n` from the buttons, which the
-input mapping already sends while a message needs input. The message names them -
-**FIRE (K1)** pairs, **USE (K2)** skips - and skipping adds the pad to the
-library's rejected list, so it is not offered again and the game stays playable.
+When a controller is found it is connected straight away. There is also an
+optional prompt (`PICODOOM_BT_PAIR_PROMPT=1`) that asks first, for several boards
+powered at once in one room: it uses Doom's own message box, which pauses the
+game, draws the text and takes `y`/`n` from the buttons (the input mapping already
+sends those while a message needs input). It names them - **FIRE (K1)** pairs,
+**USE (K2)** skips - and skipping adds the pad to the library's rejected list, so
+it is not offered again. It is off by default because pausing the game until it is
+answered is a poor trade for a single board, and because the first connection
+attempt is often refused while the pad finishes pairing itself: with the prompt
+off the retry happens by itself, a few seconds later.
+
+Tested with a **GameSir Nova Lite**. It has no HID report descriptor, so the
+library falls back to the DualShock 4 report layout, and it insists on Secure
+Simple Pairing: `pair_on_connect = true` is set so that the pairing happens before
+the HID channels are opened, which is what stops the channel setup from timing out
+(`0x69`). It takes two attempts the first time - the pad drops the first link
+while its own pairing finishes - and one afterwards.
 
 The WAD has to move to `0x10100000` for this build, because the wireless firmware
 and BTstack make the firmware about 350K bigger; `check_flash_fit.sh` fails the
 build if it ever grows into the WAD.
+
+#### One patch to the SDK
+
+`tools/pico-sdk-cybt-shared-bus.patch` is applied to `pico-sdk`. Without it the
+machine stops dead the first time a controller pairs: the CYW43 Bluetooth driver
+keeps a function-static `available` (what it still expects to be in the chip's
+4 KB host-bound buffer) which is *never* reset, so when the chip empties that
+buffer on its own - which dropping the link and turning encryption on both do -
+the next read finds less than expected and calls `panic("cyw43 buffer overflow")`.
+`panic()` goes to `_exit`, so the screen freezes and the pad disconnects. The
+patch resyncs to the count instead of panicking; the packet is already lost
+either way, and `available` is recalculated at the end of every read.
 
 ### Sound
 
@@ -350,28 +375,15 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 * Saving to flash is not implemented upstream either (`picoflash_sector_program`
   is never called), so the save-game path is untested.
 * 3:2 scaling is nearest-neighbour, so the image is slightly uneven horizontally.
-* Bluetooth pairing is not reliable yet, and needs a retest. The stack
-  initialises, scans, connects and reaches Secure Simple Pairing, and it has
-  paired and streamed HID reports; but a pad that drops the link is then refused
-  with status `0x05` (authentication failure) and reason `0x13` (remote user
-  terminated) until it is paired again from scratch. Three fixes are in for this,
-  none of them yet verified against a controller:
-  1. the stack is now polled from `I_Sleep` as well as the event loop - 35 calls
-     a second was too slow to service the HID channel;
-  2. the axis scaling was wrong for unsigned axes, which is why only "down" ever
-     registered (`scale_axis()`'s signed case caught 0..127 first, so the whole
-     negative half of a stick read as full down and right);
-  3. **the freeze on connecting.** Pairing stores the link key in flash, and on
-     RP2350 a flash write needs the other core stopped. Core 1 was never made a
-     lockout victim, so `flash_safe_execute()` hit its `assert(false)` and
-     aborted into `_exit`: the game froze and the pad dropped the link. Core 1
-     now calls `flash_safe_execute_core_init()` before the launch handshake, and
-     the boot log confirms it with `core1 flash lockout: ready`. The display
-     stalls for the length of the write, which is a one-off hitch.
-
-  This is the failure that `picoflash.c` exists to avoid for save games, and it
-  is worth checking that path too: it does its own XIP dance without the lockout,
-  so it would stall or crash core 1 the same way if a save game is ever written.
+* Bluetooth buttons are not mapped for the GameSir Nova Lite yet. It sends no
+  HID report descriptor, so the library decodes its reports as DualShock 4 ones,
+  and the face buttons land in the byte that layout uses for the shoulders: A and
+  B arrive as `L1` and `R1`, which the game does not use, so the face buttons do
+  nothing. The left stick, D-pad and triggers should work. Fixing it needs one
+  session pressing each button while the verbose log records which bit it sets.
+* Bluetooth pairing takes two attempts the first time, as described above. The
+  first link is dropped while the pad finishes its own pairing; with the prompt
+  off the library retries by itself, so it just takes a few seconds.
 
 ## Next steps
 

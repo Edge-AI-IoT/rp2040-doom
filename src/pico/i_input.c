@@ -817,6 +817,7 @@ static void ep0172_controls_poll(void) {
         // A controller waiting to be accepted or skipped: ask the player. Only
         // on the rising edge, and only once, so the message is not restarted
         // every tic.
+#if PICODOOM_BT_PAIR_PROMPT
         static bool asked;
         bool waiting = bt_gamepad_waiting_for_accept();
         if (waiting && !asked) {
@@ -827,6 +828,7 @@ static void ep0172_controls_poll(void) {
         } else if (!waiting) {
             asked = false;
         }
+#endif
 
         if (pad.connected) {
             const int16_t dead = 8000; // of 32767
@@ -890,7 +892,7 @@ static void pico_quit(void) {
 }
 #endif
 
-#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD && PICODOOM_BT_PAIR_PROMPT
 // Doom's own message box: it pauses the game, draws the text over the view, and
 // waits for an answer. M_StartMessage sets menuactive, and our key mapping sends
 // y for K1 and n for K2 while a message needs input, so accept/skip needs no new
@@ -945,10 +947,27 @@ void I_InputPollWireless(void) {
 void I_InputInitWireless(void) {
     static const bt_gamepad_config_t bt_cfg = {
             .auto_connect = true,
-            // stop at the first controller and let the player decide
+#if PICODOOM_BT_PAIR_PROMPT
+            // Stop at the first controller found and ask the player. For several
+            // boards powered at once in one room; the prompt pauses the game
+            // until it is answered, so it is off by default and a single board
+            // just connects. Pairing this pad takes two attempts (the first one
+            // is refused while the pad is still finishing its own pairing), and
+            // with the prompt off the retry happens by itself.
             .manual_accept = true,
+#else
+            .manual_accept = false,
+#endif
             .address = NULL,
             .inquiry_seconds = 10,
+            // Pair as soon as the link is up, before the HID channels are
+            // opened. The GameSir Nova Lite insists on Secure Simple Pairing and
+            // starts it itself; if that collides with L2CAP opening the HID
+            // channels the channel setup times out (0x69), the pad drops the
+            // link (0x08) and the CYW43 driver panics on the next read of its
+            // host-bound buffer, which freezes the whole game. Asking for the
+            // pairing ourselves first takes the collision out.
+            .pair_on_connect = true,
             // Verbose while pairing is still being brought up: this prints the
             // scan, the controller that was found and the SSP negotiation, which
             // is otherwise invisible. Turn it off once pairing works.

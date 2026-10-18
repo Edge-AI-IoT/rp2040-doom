@@ -1,0 +1,24 @@
+diff --git i/src/rp2_common/pico_cyw43_driver/cybt_shared_bus/cybt_shared_bus.c w/src/rp2_common/pico_cyw43_driver/cybt_shared_bus/cybt_shared_bus.c
+index f256f0e..2877edd 100644
+--- i/src/rp2_common/pico_cyw43_driver/cybt_shared_bus/cybt_shared_bus.c
++++ w/src/rp2_common/pico_cyw43_driver/cybt_shared_bus/cybt_shared_bus.c
+@@ -262,11 +262,18 @@ static cybt_result_t cybt_hci_read(uint8_t *p_data, uint32_t *p_length) {
+     cybt_debug("cybt_hci_read: bt2host_in_val=%lu bt2host_out_val=%lu fw_b2h_buf_count=%ld\n",
+                fw_membuf_info.bt2host_in_val, fw_membuf_info.bt2host_out_val, fw_b2h_buf_count);
+     if (fw_b2h_buf_count < available) {
++        // The controller empties this buffer on its own: dropping the link and
++        // turning encryption on both do it, and the host then sees less in it
++        // than it was expecting. That is not a host side overflow - the count
++        // below is the truth - so resync to it instead of panicking. Panicking
++        // stops the whole machine, which is a much worse outcome than the lost
++        // HCI packet it is complaining about, and 'available' is recalculated at
++        // the end of every read anyway.
+         cybt_error("error: cybt_hci_read buffer overflow fw_b2h_buf_count=%ld available=%lu\n", fw_b2h_buf_count,
+                     available);
+         cybt_error("error: cybt_hci_read bt2host_in_val=%lu bt2host_out_val=%lu\n", fw_membuf_info.bt2host_in_val,
+                     fw_membuf_info.bt2host_out_val);
+-        panic("cyw43 buffer overflow");
++        available = 0;
+     }
+ 
+     // No space in buffer
