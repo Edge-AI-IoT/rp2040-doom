@@ -321,7 +321,25 @@ void I_ShutdownGraphics(void)
 //
 void I_StartFrame (void)
 {
-    // er?
+#if LCD_HEARTBEAT
+    // Zone health, sampled from core 0, which owns the zone. The wireless stack
+    // allocates from the same SDK heap as Doom's zone, so this shows whether the
+    // game is being squeezed by it, and the low water mark catches a peak that
+    // has already been freed again by the time the report prints.
+    {
+        static uint32_t frames;
+        static int low_water;
+        if ((frames++ & 15) == 0) {
+            int free_bytes = Z_FreeMemory();
+            if (low_water == 0 || free_bytes < low_water) {
+                low_water = free_bytes;
+            }
+            if ((frames & 0xff) == 1) {
+                printf("zone: %d bytes free, low water %d\n", free_bytes, low_water);
+            }
+        }
+    }
+#endif
 }
 
 //
@@ -1339,6 +1357,17 @@ static void core1() {
 #endif
 void I_InitGraphics(void)
 {
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+    // Start the wireless stack here, which is after Z_Init (Doom's zone has to
+    // be the first allocation from the SDK heap so that it stays at the bottom
+    // of RAM, inside the window its short pointers can reach) and before the LCD
+    // is set up (so the panel picks up the clocks the wireless chip leaves
+    // behind). See I_InputInitWireless.
+    {
+        extern void I_InputInitWireless(void);
+        I_InputInitWireless();
+    }
+#endif
     stbar = resolve_vpatch_handle(VPATCH_STBAR);
     sem_init(&render_frame_ready, 0, 2);
     sem_init(&display_frame_freed, 1, 2);

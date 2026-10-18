@@ -110,6 +110,9 @@ Pass these to `cmake`:
 | `PICODOOM_JOY_DEBUG` | `0` | print joystick/button changes on the serial console |
 | `PICODOOM_SOUND` | `1` | `1` PC speaker effects on the buzzer, `2` sampled audio on GP22, `0` silent |
 | `PICODOOM_MUSIC` | `0` | OPL music, only used when `PICODOOM_SOUND=2` |
+| `PICODOOM_BT_GAMEPAD` | `0` | `1` builds in the Bluetooth gamepad input (see below) |
+| `PICO_BT_GAMEPAD_PATH` | `~/Work/pico/libs/pico-bt-gamepad` | where the Bluetooth library lives |
+| `PICODOOM_LCD_HEARTBEAT` | `0` | `1` prints frame timings and the zone's free memory |
 | `DOOM1_WAD` | `~/.local/share/chocolate-doom/doom1.wad` | where to read the PC speaker effects from |
 
 ## How it works
@@ -132,6 +135,56 @@ output stage differs from the VGA build:
 
 The panel's address counter wraps inside its window, so the window is programmed
 once and frames stream back to back with no per-frame command traffic.
+
+### Memory: where the zone and the wireless stack live
+
+Doom allocates everything from a single zone and stores 16-bit short pointers
+into it, so the zone has to sit in the first 256K of RAM (`SHORTPTR_BASE +
+0x40000`, ending at `0x20070000`). On its own the LCD build simply places the
+zone at `__end__` and runs it up to that limit, with `malloc` redirected into it
+by `USE_ZONE_FOR_MALLOC=1`, which is what upstream does.
+
+The wireless stack cannot use the zone. The CYW43 driver allocates its firmware
+download buffers with plain `malloc`, and those calls deadlocked inside
+`Z_MallocNoUser` while the driver was brought up. The Bluetooth build therefore
+gives `malloc` a real heap and keeps the zone as one allocation inside it:
+
+| | with the wireless linked |
+|---|---|
+| `__end__` (end of `.bss`) | `0x2004CEB0` |
+| heap | `__end__` .. `0x20080000` (209232 bytes) |
+| zone | 142672 bytes from `0x2004CEB8`, ending at `0x2006FC08` |
+| left above the zone for the wireless | 66552 bytes |
+
+`PICO_HEAP_SIZE=0x30000` reserves that heap in the linker layout, and the zone
+size is worked out at runtime as "everything below the short pointer window, less
+1K", so the game keeps the largest zone its pointers allow. Two ordering rules
+come with this:
+
+* the zone has to be the first allocation, or it would not start at the bottom
+  of RAM and could not be reached by the short pointers. That is why the
+  wireless is started from `I_InitGraphics` (after `Z_Init`) rather than from
+  `I_InputInit`;
+* the panel has to be set up after the wireless chip has finished reconfiguring
+  the system clocks, which `I_InitGraphics` also guarantees.
+
+`Z_FreeMemory()` is printed alongside the frame timings when
+`PICODOOM_LCD_HEARTBEAT=1`; that is how the headroom above was measured: 118360
+bytes free during play, low water 116960. What costs the zone the 66K it does not
+have on its own is the wireless's static pools, lwIP's in particular (about 42K,
+because the library uses `pico_cyw43_arch_lwip_poll`).
+
+### Bluetooth gamepad
+
+With `PICODOOM_BT_GAMEPAD=1` the board also accepts a Bluetooth controller,
+alongside the onboard controls. The input layer maps the pad onto the same key
+events as the joystick and buttons, so both work at the same time. The stack runs
+in poll mode (`bt_gamepad_poll()` from the event loop), so it never runs while a
+save game is writing to flash.
+
+The WAD has to move to `0x10100000` for this build, because the wireless firmware
+and BTstack make the firmware about 350K bigger; `check_flash_fit.sh` fails the
+build if it ever grows into the WAD.
 
 ### Sound
 
@@ -285,6 +338,13 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 * Saving to flash is not implemented upstream either (`picoflash_sector_program`
   is never called), so the save-game path is untested.
 * 3:2 scaling is nearest-neighbour, so the image is slightly uneven horizontally.
+* Bluetooth pairing does not complete yet. The stack now initialises, scans,
+  connects to the controller and reaches Secure Simple Pairing, but pairing fails
+  with status `0x05` (authentication failure) and the controller drops the link
+  (reason `0x13`). This is in the library's SSP handling
+  (`~/Work/pico/libs/pico-bt-gamepad`), not in the port: the port's job was to
+  get the stack running at all, which it now does. See the boot log for
+  `bt_gamepad:` lines.
 
 ## Next steps
 
@@ -292,3 +352,9 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 2. Use touch coordinates for weapon selection once the axis mapping is
    calibrated against the chosen MADCTL value.
 3. Consider transferring more than one scanline per DMA to cut per-line overhead.
+4. Bluetooth: get past the `0x05` pairing failure, then check the pad's mapping
+   in game. The library links `pico_cyw43_arch_lwip_poll`, so its lwIP pools cost
+   the zone about 42K; switching to the non-lwIP poll variant would give that
+   back, at the price of having to add lwIP again when Wi-Fi multiplayer needs it.
+5. Wi-Fi multiplayer: soft-AP rooms, started only when Host or Join is chosen,
+   with a UDP transport in place of `piconet.c`'s I2C one.

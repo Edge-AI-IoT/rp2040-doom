@@ -904,29 +904,6 @@ void I_InputInit(void) {
 #if PICODOOM_LCD && PICODOOM_RGB_LED
     ep0172_led_init();
 #endif
-#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
-    {
-        static const bt_gamepad_config_t bt_cfg = {
-                .auto_connect = true,
-                // stop at the first controller and let the player decide
-                .manual_accept = true,
-                .address = NULL,
-                .inquiry_seconds = 10,
-                .verbose = false,
-        };
-        if (bt_gamepad_init(&bt_cfg)) {
-            // Starting the wireless chip reconfigures the system clocks, which
-            // would undo the overclock and leave the console's baud rate wrong.
-            // Put both back and reopen the console. This happens before the LCD
-            // is set up, so the display picks up the corrected clocks.
-            set_sys_clock_khz(270000, true);
-            clock_configure(clk_peri, 0,
-                            CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
-                            270000000, 135000000);
-            stdio_init_all();
-        }
-    }
-#endif
 #if PICO_NO_HARDWARE
     platform_key_down = pico_key_down;
     platform_key_up = pico_key_up;
@@ -939,6 +916,42 @@ void I_InputInit(void) {
     irq_set_priority(USBCTRL_IRQ, 0xc0);
 #endif
 }
+
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+// Starting the wireless stack is done from I_InitGraphics rather than here,
+// for two reasons:
+//  - it allocates its buffers with malloc, and it has to run after Z_Init so
+//    that Doom's zone, the first allocation from the SDK heap, stays at the
+//    bottom of RAM inside the window its 16-bit short pointers can reach;
+//  - it has to run before the LCD is set up, because starting the chip
+//    reconfigures the system clocks and the display has to pick up the
+//    corrected ones.
+void I_InputInitWireless(void) {
+    static const bt_gamepad_config_t bt_cfg = {
+            .auto_connect = true,
+            // stop at the first controller and let the player decide
+            .manual_accept = true,
+            .address = NULL,
+            .inquiry_seconds = 10,
+            // Verbose while pairing is still being brought up: this prints the
+            // scan, the controller that was found and the SSP negotiation, which
+            // is otherwise invisible. Turn it off once pairing works.
+            .verbose = true,
+    };
+    bool started = bt_gamepad_init(&bt_cfg);
+    printf("bt: init %s\n", started ? "ok" : "failed");
+    if (started) {
+        // Starting the wireless chip reconfigures the system clocks, which
+        // would undo the overclock and leave the console's baud rate wrong.
+        // Put both back and reopen the console.
+        set_sys_clock_khz(270000, true);
+        clock_configure(clk_peri, 0,
+                        CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
+                        270000000, 135000000);
+        stdio_init_all();
+    }
+}
+#endif
 
 void I_GetEvent() {
 #if USB_SUPPORT

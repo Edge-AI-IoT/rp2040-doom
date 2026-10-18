@@ -115,22 +115,31 @@ static byte *AutoAllocMemory(int *size, int default_ram, int min_ram)
         }
 
 #if !USE_ZONE_FOR_MALLOC
-        // Try to allocate the zone memory.
+        // The zone is one allocation from the SDK heap, and it is the first
+        // thing in the program to allocate (Z_Init runs before the wireless is
+        // started), so it lands at __end__. Doom keeps 16-bit short pointers
+        // into the zone, so it must not extend past SHORTPTR_BASE + 0x40000:
+        // that window is the zone's whole budget and the space above it is left
+        // for the wireless stack, which allocates from the same heap.
 
         *size = default_ram * 1024 * 1024;
 
 #if DOOM_SMALL
-//        *size = (384+64) * 1024;
 #if DOOM_TINY
 #if PICO_ON_DEVICE
-#if PICODOOM_RENDER_BABY
-        // todo temp since we put the buffers here
-        *size = 160 *1024;
+        {
+            extern char __end__;
+            uintptr_t zonestart = ((uintptr_t)&__end__ + 3) & ~(uintptr_t)3;
+            int avail = (int)(((uintptr_t)SHORTPTR_BASE + 0x40000) - zonestart) - 1024;
+            // If the short pointer window is already used up there is no safe
+            // zone to hand out, and a request that overshoots the heap would not
+            // even fail: PICO_USE_OPTIMISTIC_SBRK clamps it to the end of RAM.
+            if (avail < 64 * 1024) {
+                I_Error("only %i bytes left for the zone below SHORTPTR_BASE", avail);
+            }
+            *size = avail;
+        }
 #else
-        *size = 40 * 1024;
-#endif
-#else
-//        *size = 384 *1024;
         *size = 256 *1024;
 #endif
 #endif
@@ -201,6 +210,24 @@ byte *I_ZoneBase (int *size)
 
     printf("zone memory: %p, %x allocated for zone\n", 
            zonemem, *size);
+
+#if PICO_ON_DEVICE && !USE_ZONE_FOR_MALLOC
+    {
+        // The zone is the first allocation from the SDK heap, so this shows
+        // where the game's memory sits and how much of the heap is left for the
+        // wireless stack, which allocates from the same heap.
+        extern char __end__, __HeapLimit;
+        uintptr_t zoneend = (uintptr_t)zonemem + (uintptr_t)*size;
+        printf("heap: %p..%p (%u bytes), zone ends %p, wireless headroom %u bytes\n",
+               (void *)&__end__, (void *)&__HeapLimit,
+               (unsigned)((uintptr_t)&__HeapLimit - (uintptr_t)&__end__),
+               (void *)zoneend,
+               (unsigned)((uintptr_t)&__HeapLimit - zoneend));
+        if (zoneend > (uintptr_t)SHORTPTR_BASE + 0x40000) {
+            I_Error("zone end %p is outside the short pointer window", (void *)zoneend);
+        }
+    }
+#endif
 
     return zonemem;
 }

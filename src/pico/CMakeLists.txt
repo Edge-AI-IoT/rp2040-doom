@@ -21,13 +21,39 @@ if (PICO_ON_DEVICE)
             )
     # the LCD driver is only compiled in when a target defines PICODOOM_LCD
     target_link_libraries(common_pico INTERFACE hardware_spi hardware_dma hardware_adc hardware_pwm)
-    pico_wrap_function(common_pico malloc)
-    pico_wrap_function(common_pico calloc)
-    pico_wrap_function(common_pico free)
-    target_compile_definitions(common_pico INTERFACE
-            PICO_HEAP_SIZE=0
-            USE_ZONE_FOR_MALLOC=1
-    )
+    if (PICODOOM_BT_GAMEPAD)
+        # The wireless stack (CYW43 driver, BTstack, lwIP) calls plain malloc for
+        # its buffers, and those calls must not land in Doom's zone allocator:
+        # the CYW43 firmware download deadlocked inside Z_MallocNoUser. Let
+        # malloc be the SDK's own heap instead and keep the zone as one
+        # allocation from that heap, which is the usual Doom arrangement.
+        #
+        # The zone is still the first allocation (Z_Init runs before the
+        # wireless is started) so it stays at the bottom of RAM, inside the
+        # 16-bit short pointer window that Doom needs, and everything above the
+        # window is left to the wireless. See AutoAllocMemory in i_system.c.
+        #
+        # PICO_HEAP_SIZE only reserves the space in the linker layout (the heap
+        # itself runs from __end__ to the top of RAM); the wireless stack makes
+        # .bss about 64K bigger, so this has to stay inside the RAM that is left
+        # after it. It also doubles as a build time check that at least this much
+        # heap is still available for the zone plus the wireless.
+        #
+        # NOTE: no pico_wrap_function here - the malloc wrappers only exist for
+        # USE_ZONE_FOR_MALLOC=1.
+        target_compile_definitions(common_pico INTERFACE
+                PICO_HEAP_SIZE=0x30000
+                USE_ZONE_FOR_MALLOC=0
+        )
+    else()
+        pico_wrap_function(common_pico malloc)
+        pico_wrap_function(common_pico calloc)
+        pico_wrap_function(common_pico free)
+        target_compile_definitions(common_pico INTERFACE
+                PICO_HEAP_SIZE=0
+                USE_ZONE_FOR_MALLOC=1
+        )
+    endif()
     target_link_libraries(common_pico INTERFACE  hardware_i2c)
 endif()
 target_include_directories(common_pico INTERFACE
