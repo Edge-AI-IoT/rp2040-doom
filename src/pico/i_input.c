@@ -838,12 +838,6 @@ static void ep0172_controls_poll(void) {
             if (pad.ly > dead || (pad.buttons & BT_PAD_DOWN)) keys |= EP0172_KEY_DOWN;
             if ((pad.buttons & BT_PAD_A) || pad.rt > 128) keys |= EP0172_KEY_FIRE;
             if (pad.buttons & BT_PAD_B) keys |= EP0172_KEY_USE;
-            // This pad sends no HID report descriptor, so the library decodes
-            // its reports as DualShock 4 ones and its face buttons arrive as the
-            // shoulders. Accept those as fire and use too, so A and B work; on a
-            // pad whose shoulders really are shoulders they simply fire as well.
-            if (pad.buttons & (BT_PAD_L1 | BT_PAD_L2)) keys |= EP0172_KEY_FIRE;
-            if (pad.buttons & (BT_PAD_R1 | BT_PAD_R2)) keys |= EP0172_KEY_USE;
             if (pad.buttons & BT_PAD_START) keys |= EP0172_KEY_ESCAPE;
         }
     }
