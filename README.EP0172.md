@@ -175,7 +175,34 @@ bytes free during play, low water 116960. What costs the zone the 66K it does no
 have on its own is the wireless's static pools, lwIP's in particular (about 42K,
 because the library uses `pico_cyw43_arch_lwip_poll`).
 
-### Bluetooth gamepad
+### Bluetooth gamepad (parked)
+
+**Status: parked, off by default.** The onboard joystick, K1/K2 and touch work,
+and getting the pad usable was costing more than it was worth. `PICODOOM_BT_GAMEPAD=1`
+brings it back; what is written below is where it got to, so it can be resumed.
+
+Fixed along the way: the wireless stack allocating into Doom's zone (it now gets a
+real heap), the CYW43 driver panicking when the chip flushes its buffer (patched in
+the SDK, see below), pairing failing with `0x05` (fixed with `pair_on_connect`), and
+the axis scaling that made only "down" register. The console garbling was core 0 and
+core 1 interleaving characters in the unlocked stdio driver.
+
+Still open, in the order they block each other:
+
+1. **the HID interrupt channel times out with `0x69`** after authentication and
+   encryption both succeed - the pad answers no SDP at all, so report protocol
+   cannot find its HID service, and the boot-protocol experiment made the report
+   decode wrongly enough to blank the screen via the K1+K2 chord;
+2. **the buttons are unmapped**, because the pad sends no HID report descriptor
+   and the library's DualShock 4 fallback does not match it. Needs one session with
+   the library's button-change dump to read the real bits rather than guessing;
+3. **nothing stores the pairing key**, so the pad must be paired again after every
+   reboot. BTstack's link key database needs wiring to the SDK's flash bank;
+4. core 0's stack is too small for the wireless call chain, and cannot grow: 1680
+   of the 4096 bytes of scratch Y belong to the OPL music renderer's tables.
+
+Original notes follow.
+
 
 With `PICODOOM_BT_GAMEPAD=1` the board also accepts a Bluetooth controller,
 alongside the onboard controls. The input layer maps the pad onto the same key
