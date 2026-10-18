@@ -45,6 +45,13 @@ int I_GetTimeMS(void)
 
 void I_Sleep(int ms)
 {
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+    // The wireless stack is polled, and this is where the game spends its idle
+    // time waiting for the next tic, so it gets serviced thousands of times a
+    // second here instead of the 35 times the event loop manages.
+    extern void I_InputPollWireless(void);
+    I_InputPollWireless();
+#endif
     sleep_ms(ms);
 }
 

@@ -821,7 +821,9 @@ static void ep0172_controls_poll(void) {
         bool waiting = bt_gamepad_waiting_for_accept();
         if (waiting && !asked) {
             asked = true;
-            M_StartMessage("Controller found:", bt_pair_answer, true);
+            M_StartMessage("Controller found.\n\n"
+                           "Press FIRE (K1) to pair,\n"
+                           "USE (K2) to skip.", bt_pair_answer, true);
         } else if (!waiting) {
             asked = false;
         }
@@ -894,6 +896,7 @@ static void pico_quit(void) {
 // y for K1 and n for K2 while a message needs input, so accept/skip needs no new
 // input code.
 static boolean bt_pair_answer(int answer) {
+    printf("bt: pair %s\n", answer ? "accepted" : "skipped");
     if (answer) bt_gamepad_accept();
     else        bt_gamepad_reject();
     return true;
@@ -918,6 +921,19 @@ void I_InputInit(void) {
 }
 
 #if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+// Set once the wireless stack has been started, so the poll below is never
+// called before bt_gamepad_init().
+static bool bt_gamepad_started;
+
+// The stack runs in poll mode, so it only makes progress when we call it. The
+// game loop calls it about 35 times a second, which is too slow to keep a
+// controller's HID channel serviced (the pad gives up and drops the link), so
+// the wait for the next tic polls it too - that path runs thousands of times a
+// second. Both call sites are on core 0 and never nested.
+void I_InputPollWireless(void) {
+    if (bt_gamepad_started) bt_gamepad_poll();
+}
+
 // Starting the wireless stack is done from I_InitGraphics rather than here,
 // for two reasons:
 //  - it allocates its buffers with malloc, and it has to run after Z_Init so
@@ -940,6 +956,7 @@ void I_InputInitWireless(void) {
     };
     bool started = bt_gamepad_init(&bt_cfg);
     printf("bt: init %s\n", started ? "ok" : "failed");
+    bt_gamepad_started = started;
     if (started) {
         // Starting the wireless chip reconfigures the system clocks, which
         // would undo the overclock and leave the console's baud rate wrong.

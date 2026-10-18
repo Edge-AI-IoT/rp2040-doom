@@ -178,9 +178,21 @@ because the library uses `pico_cyw43_arch_lwip_poll`).
 
 With `PICODOOM_BT_GAMEPAD=1` the board also accepts a Bluetooth controller,
 alongside the onboard controls. The input layer maps the pad onto the same key
-events as the joystick and buttons, so both work at the same time. The stack runs
-in poll mode (`bt_gamepad_poll()` from the event loop), so it never runs while a
-save game is writing to flash.
+events as the joystick and buttons, so both work at the same time.
+
+The stack runs in poll mode (`bt_gamepad_poll()`), so it only makes progress when
+the game asks it to. It is polled from the event loop *and* from `I_Sleep`, which
+is where the game waits for the next tic: that path runs hundreds of times a
+second against the event loop's 35, and without it a controller's HID channel is
+not serviced quickly enough and the pad drops the link. Polling from `I_Sleep` is
+safe because it is never called from the event path, so the two cannot nest, and
+a save game writing to flash cannot be interrupted by it either.
+
+When a controller is found the game asks whether to pair, using Doom's own message
+box: it pauses, draws the text, and takes `y`/`n` from the buttons, which the
+input mapping already sends while a message needs input. The message names them -
+**FIRE (K1)** pairs, **USE (K2)** skips - and skipping adds the pad to the
+library's rejected list, so it is not offered again and the game stays playable.
 
 The WAD has to move to `0x10100000` for this build, because the wireless firmware
 and BTstack make the firmware about 350K bigger; `check_flash_fit.sh` fails the
@@ -338,13 +350,16 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 * Saving to flash is not implemented upstream either (`picoflash_sector_program`
   is never called), so the save-game path is untested.
 * 3:2 scaling is nearest-neighbour, so the image is slightly uneven horizontally.
-* Bluetooth pairing does not complete yet. The stack now initialises, scans,
-  connects to the controller and reaches Secure Simple Pairing, but pairing fails
-  with status `0x05` (authentication failure) and the controller drops the link
-  (reason `0x13`). This is in the library's SSP handling
-  (`~/Work/pico/libs/pico-bt-gamepad`), not in the port: the port's job was to
-  get the stack running at all, which it now does. See the boot log for
-  `bt_gamepad:` lines.
+* Bluetooth pairing is not reliable yet. The stack initialises, scans, connects
+  and reaches Secure Simple Pairing; it has paired and streamed HID reports, but
+  a pad that drops the link is then refused with status `0x05` (authentication
+  failure) and reason `0x13` (remote user terminated) until it is paired again
+  from scratch. Two library fixes are in for this, both needing a retest with a
+  controller: the stack is now polled from `I_Sleep` as well as the event loop
+  (35 calls a second was too slow to service the HID channel), and the axis
+  scaling was wrong for unsigned axes (`scale_axis()`'s signed case caught 0..127
+  first, so the whole negative half of a stick read as full down and right - which
+  is why only "down" ever registered).
 
 ## Next steps
 
@@ -352,9 +367,11 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 2. Use touch coordinates for weapon selection once the axis mapping is
    calibrated against the chosen MADCTL value.
 3. Consider transferring more than one scanline per DMA to cut per-line overhead.
-4. Bluetooth: get past the `0x05` pairing failure, then check the pad's mapping
-   in game. The library links `pico_cyw43_arch_lwip_poll`, so its lwIP pools cost
-   the zone about 42K; switching to the non-lwIP poll variant would give that
-   back, at the price of having to add lwIP again when Wi-Fi multiplayer needs it.
+4. Bluetooth: retest with a controller, and check the pad's buttons against the
+   verbose dump (the library guesses the usual button order; the dump prints the
+   usage of every field in the first few reports, which is what it is for). The
+   library links `pico_cyw43_arch_lwip_poll`, so its lwIP pools cost the zone
+   about 42K; the non-lwIP poll variant would give that back, at the price of
+   adding lwIP again when Wi-Fi multiplayer needs it.
 5. Wi-Fi multiplayer: soft-AP rooms, started only when Host or Join is chosen,
    with a UDP transport in place of `piconet.c`'s I2C one.
