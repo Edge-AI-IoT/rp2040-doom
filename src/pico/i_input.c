@@ -47,6 +47,7 @@
 #endif
 #if PICODOOM_BT_GAMEPAD
 #include "bt_gamepad.h"
+#include "doom/m_menu.h"
 #endif
 #endif
 #if USB_SUPPORT
@@ -665,6 +666,10 @@ static uint16_t ep0172_joy_read(int input) {
     return adc_read();
 }
 
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+static boolean bt_pair_answer(int answer);
+#endif
+
 static void ep0172_controls_init(void) {
     if (ep0172_buttons_inited) return;
 
@@ -808,6 +813,19 @@ static void ep0172_controls_poll(void) {
     {
         bt_gamepad_state_t pad;
         bt_gamepad_get_state(&pad);
+
+        // A controller waiting to be accepted or skipped: ask the player. Only
+        // on the rising edge, and only once, so the message is not restarted
+        // every tic.
+        static bool asked;
+        bool waiting = bt_gamepad_waiting_for_accept();
+        if (waiting && !asked) {
+            asked = true;
+            M_StartMessage("Controller found:", bt_pair_answer, true);
+        } else if (!waiting) {
+            asked = false;
+        }
+
         if (pad.connected) {
             const int16_t dead = 8000; // of 32767
             if (pad.lx < -dead || (pad.buttons & BT_PAD_LEFT)) keys |= EP0172_KEY_LEFT;
@@ -870,6 +888,18 @@ static void pico_quit(void) {
 }
 #endif
 
+#if PICODOOM_LCD && PICODOOM_BT_GAMEPAD
+// Doom's own message box: it pauses the game, draws the text over the view, and
+// waits for an answer. M_StartMessage sets menuactive, and our key mapping sends
+// y for K1 and n for K2 while a message needs input, so accept/skip needs no new
+// input code.
+static boolean bt_pair_answer(int answer) {
+    if (answer) bt_gamepad_accept();
+    else        bt_gamepad_reject();
+    return true;
+}
+#endif
+
 void I_InputInit(void) {
 #if PICODOOM_LCD && PICODOOM_RGB_LED
     ep0172_led_init();
@@ -878,6 +908,8 @@ void I_InputInit(void) {
     {
         static const bt_gamepad_config_t bt_cfg = {
                 .auto_connect = true,
+                // stop at the first controller and let the player decide
+                .manual_accept = true,
                 .address = NULL,
                 .inquiry_seconds = 10,
                 .verbose = false,
