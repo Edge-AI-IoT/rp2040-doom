@@ -55,6 +55,22 @@ If you only want the firmware, `make doom_tiny_ep0172` produces
 
 ## Flash
 
+Flashing over SWD uses OpenOCD **0.12.0+dev**, the version bundled with the Pico
+SDK (`~/.pico-sdk/openocd/0.12.0+dev/`), and needs `-c "cmsis-dap quirk enable"`
+for the PicoGremlin:
+
+```sh
+OCD=~/.pico-sdk/openocd/0.12.0+dev
+$OCD/openocd -s $OCD/scripts -f interface/cmsis-dap.cfg -f target/rp2350.cfg \
+  -c "adapter speed 1000" -c init -c "cmsis-dap quirk enable" \
+  -c "program build-rp2350/src/doom_tiny_ep0172.elf verify" \
+  -c "program doom1.whx 0x10100000 verify" -c "reset run" -c shutdown
+```
+
+End with `reset run`: tools that finish with `reset exit` leave the chip halted,
+which looks like a frozen board and a silent console.
+
+
 One step:
 
 ```sh
