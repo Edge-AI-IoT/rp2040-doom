@@ -337,9 +337,10 @@ void I_StartFrame (void)
             if (low_water == 0 || free_bytes < low_water) {
                 low_water = free_bytes;
             }
-            if ((frames & 0xff) == 1) {
-                printf("zone: %d bytes free, low water %d\n", free_bytes, low_water);
-            }
+            // Deliberately not printed: core 1 prints the frame heartbeat, and
+            // two cores writing to the same stdio driver interleave their
+            // characters into unreadable nonsense. The memory work this was
+            // added for is done; keep the console to one core.
         }
     }
 #endif
