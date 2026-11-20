@@ -1,14 +1,19 @@
 # Doom on the 52Pi EP-0172 (Pico 2 W)
 
-This is the stock RP2040/RP2350 Doom port with an extra build target that drives
-the 3.5" SPI panel on a [52Pi EP-0172 "Pico Breadboard Kit Plus"][wiki] fitted
-with a Raspberry Pi Pico 2 W, instead of VGA.
+This is [Graham Sanderson's RP2040/RP2350 Doom port][upstream] with an extra
+build target for a [52Pi EP-0172 "Pico Breadboard Kit Plus"][wiki] fitted with a
+Raspberry Pi Pico 2 W. The board has no VGA output, so the game is drawn on its
+3.5" SPI panel instead.
 
+[upstream]: https://github.com/kilograham/rp2040-doom
 [wiki]: https://wiki.52pi.com/index.php?title=EP-0172
 
-> **Status: runs on hardware.** Display orientation, colour order, buttons,
-> joystick and the frame pipeline have all been verified on a real board. Sound
-> is not implemented. See [Bring-up](#bring-up) for what was measured.
+> **Status: work in progress.** The game runs on a real board: display
+> orientation, colour order, buttons, joystick, touch, the frame pipeline and
+> PC speaker sound on the buzzer have all been verified. There are still
+> stability issues being investigated, and a final round of hardware testing
+> (with photos of the board) is still to come. See [Bring-up](#bring-up) for
+> what was measured.
 
 ## Hardware
 
@@ -18,7 +23,7 @@ with a Raspberry Pi Pico 2 W, instead of VGA.
 | Display | 480x320 ST7796S over SPI0, RGB565, backlight hard wired on |
 | Touch | GT911 capacitive, I2C0 |
 | Controls | analog joystick, two buttons |
-| Sound | piezo buzzer on GP13 (not used yet) |
+| Sound | piezo buzzer on GP13 |
 
 | Signal | GPIO |
 |---|---|
@@ -81,16 +86,17 @@ picotool load -v -x build/src/doom_tiny_ep0172_full.uf2
 Or two steps, if you prefer to keep the WAD separate:
 
 ```sh
-picotool load -v -t bin doom1.whx -o 0x10080000
+picotool load -v -t bin doom1.whx -o 0x10100000
 picotool load -v -x build/src/doom_tiny_ep0172.uf2
 ```
 
 **The WAD is not optional.** Flashing only the firmware gives a black screen: the
-game panics with `No WXD at 0x10080000` before it ever reaches the display setup.
+game panics with `No WXD at 0x10100000` before it ever reaches the display setup.
 
-The WAD address is `0x10080000` (512K in) rather than upstream's `0x10040000`,
-because the LCD build is bigger. The build runs `tools/check_flash_fit.sh` after
-linking and **fails** if the firmware ever grows into that address.
+The WAD address is `0x10100000` (1M in) rather than upstream's `0x10040000`,
+because the LCD build is bigger and leaves room for the optional wireless stack.
+The build runs `tools/check_flash_fit.sh` after linking and **fails** if the
+firmware ever grows into that address.
 
 ## Controls
 
@@ -250,9 +256,9 @@ the HID channels are opened, which is what stops the channel setup from timing o
 (`0x69`). It takes two attempts the first time - the pad drops the first link
 while its own pairing finishes - and one afterwards.
 
-The WAD has to move to `0x10100000` for this build, because the wireless firmware
-and BTstack make the firmware about 350K bigger; `check_flash_fit.sh` fails the
-build if it ever grows into the WAD.
+The WAD sits at `0x10100000` because the wireless firmware and BTstack make the
+firmware about 350K bigger; `check_flash_fit.sh` fails the build if it ever grows
+into the WAD.
 
 #### One patch to the SDK
 
@@ -430,7 +436,8 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
 
 ## Next steps
 
-1. Sound through the GP13 buzzer (`pico_audio_pwm` in pico-extras).
+1. Track down the remaining stability issues, then a final hardware test and
+   photos of the board for this README.
 2. Use touch coordinates for weapon selection once the axis mapping is
    calibrated against the chosen MADCTL value.
 3. Consider transferring more than one scanline per DMA to cut per-line overhead.
@@ -442,3 +449,19 @@ white and garbled. That is why `LCD_PANEL_REARM` defaults to off, as does
    adding lwIP again when Wi-Fi multiplayer needs it.
 5. Wi-Fi multiplayer: soft-AP rooms, started only when Host or Join is chosen,
    with a UDP transport in place of `piconet.c`'s I2C one.
+
+## Credits and license
+
+* **[rp2040-doom](https://github.com/kilograham/rp2040-doom)** by Graham
+  Sanderson (kilograham): the RP2040/RP2350 port this builds on, including the
+  WAD compression, the renderer and everything that makes Doom fit on a Pico.
+  The [blog post](https://kilograham.github.io/rp2040-doom/) explains how.
+* **[Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom)** by Simon
+  Howard and contributors, which rp2040-doom is derived from; see
+  [AUTHORS](AUTHORS).
+* **Doom** by id Software, whose source release made all of this possible.
+* The shareware `DOOM1.WAD` is © id Software and freely redistributable in its
+  unmodified form.
+
+The EP-0172 additions are released under the same license as the rest of the
+project, the GNU GPL v2; see [COPYING.md](COPYING.md).

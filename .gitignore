@@ -60,3 +60,6 @@ GTAGS
 build-*/
 tools/*/build/
 libs/
+
+# Release bundles are published as GitHub Release assets, not committed
+*.zip

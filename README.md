@@ -1,5 +1,22 @@
 # RP2040 (+RP2350) Doom
 
+> **About this fork**
+>
+> This is a fork of [kilograham/rp2040-doom](https://github.com/kilograham/rp2040-doom) by
+> Graham Sanderson, which is itself derived from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom).
+> All of the RP2040/RP2350 Doom work described below is theirs.
+>
+> The fork adds a build target for the 52Pi EP-0172 "Pico Breadboard Kit Plus" with a Pico 2 W
+> (the "PicoGremlin" board). The board has no VGA output, so the game is drawn on its 3.5" ST7796S
+> SPI panel instead, with input from the onboard joystick, buttons and touch screen and sound on
+> the buzzer. See **[README.EP0172.md](README.EP0172.md)** for building, flashing and details.
+>
+> The EP-0172 port is a **work in progress**: it runs on hardware, but there are still stability
+> issues to chase down. It is maintained independently in the `ep0172-lcd` branch and is not an
+> official part of the upstream project. The `rp2` branch tracks upstream unchanged.
+>
+> The rest of this file is the upstream README.
+
 This is a port of Doom for RP2040 / RP2350 devices, derived from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom).
 
 Significant changes have been made to support running on the RP2xxx device, but particularly to support running the 
