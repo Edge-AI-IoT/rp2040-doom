@@ -13,9 +13,10 @@
 > flashing and the port's design notes.
 >
 > Flashing is normally done over USB: hold BOOTSEL, plug the board in, copy the UF2. The
-> **PicoGremlin** is **not** the board - it is a separate SWD debug probe with a UART bridge. You do
-> not need one to build, flash or play; it is what this port was developed with, providing the
-> debugger and the serial console, and it is required only if you flash over SWD.
+> **PicoGremlin** is a small SWD debug probe with a UART bridge, **soldered to the underside of the
+> Pico 2 W**, so it is part of this build's hardware rather than a separate bench probe. It gives
+> you the debugger and the serial console; you do not need it to build, to flash over USB, or to
+> play.
 >
 > Scope of the current build: panel, joystick, K1/K2, touch and menus work. **Sound is off by
 > default**, because on this board the buzzer couples into the panel's reset line. **Bluetooth
