@@ -6,14 +6,25 @@
 > Graham Sanderson, which is itself derived from [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom).
 > All of the RP2040/RP2350 Doom work described below is theirs.
 >
-> The fork adds a build target for the 52Pi EP-0172 "Pico Breadboard Kit Plus" with a Pico 2 W
-> (the "PicoGremlin" board). The board has no VGA output, so the game is drawn on its 3.5" ST7796S
-> SPI panel instead, with input from the onboard joystick, buttons and touch screen and sound on
-> the buzzer. See **[README.EP0172.md](README.EP0172.md)** for building, flashing and details.
+> The fork adds a build target for the **52Pi EP-0172 "Pico Breadboard Kit Plus"** fitted with a
+> **Raspberry Pi Pico 2 W (RP2350)**, running bare metal on the Pico SDK. That board has no VGA
+> output, so the game is drawn on its 3.5" ST7796S SPI panel instead, with input from the onboard
+> joystick, buttons and touch screen. See **[README.EP0172.md](README.EP0172.md)** for building,
+> flashing and the port's design notes.
 >
-> The EP-0172 port is a **work in progress**: it runs on hardware, but there are still stability
-> issues to chase down. It is maintained independently in the `ep0172-lcd` branch and is not an
-> official part of the upstream project. The `rp2` branch tracks upstream unchanged.
+> Flashing is normally done over USB: hold BOOTSEL, plug the board in, copy the UF2. The
+> **PicoGremlin** is **not** the board - it is a separate SWD debug probe with a UART bridge. You do
+> not need one to build, flash or play; it is what this port was developed with, providing the
+> debugger and the serial console, and it is required only if you flash over SWD.
+>
+> Scope of the current build: panel, joystick, K1/K2, touch and menus work. **Sound is off by
+> default**, because on this board the buzzer couples into the panel's reset line. **Bluetooth
+> gamepad support is parked**; the findings are written up in README.EP0172.md. There is also an
+> intermittent freeze still under investigation - if the panel glitches, holding K1+K2 for two
+> seconds re-initialises it.
+>
+> The port is maintained in the `ep0172-lcd` branch, which is the default branch of this fork. It is
+> not an official part of the upstream project; the `rp2` branch tracks upstream unchanged.
 >
 > The rest of this file is the upstream README.
 

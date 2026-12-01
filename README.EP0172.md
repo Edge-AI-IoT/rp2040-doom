@@ -60,6 +60,11 @@ If you only want the firmware, `make doom_tiny_ep0172` produces
 
 ## Flash
 
+The **PicoGremlin** is an SWD debug probe with a UART bridge, not the board itself.
+It gives you the debugger and the serial console, but you do not need one to build,
+flash or play - the UF2 over USB is the normal path, and this section is only for
+when you are flashing over SWD or want the console.
+
 Flashing over SWD uses OpenOCD **0.12.0+dev**, the version bundled with the Pico
 SDK (`~/.pico-sdk/openocd/0.12.0+dev/`), and needs `-c "cmsis-dap quirk enable"`
 for the PicoGremlin:
